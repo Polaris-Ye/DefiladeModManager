@@ -26,6 +26,7 @@ Defilade Mod Manager/
 ├─ app/               # WinUI 3 + C# 桌面应用（唯一主工程；.NET 8 + Windows App SDK）
 ├─ archive/           # 历史版本归档（如 legacy-2026-12-24/source.zip：旧 Tauri/React 栈源码）
 ├─ docs/              # 文档：ARCHITECTURE / NEXUS_API / NEXUS_BROWSER / UI_WINUI3 / UI_CHARTER / CONVENTIONS / ADR / session-logs
+├─ scripts/           # 工程脚本（如 push.sh：一键提交 + 推送 GitHub）
 ├─ .gitignore
 ```
 
