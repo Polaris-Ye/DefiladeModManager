@@ -27,7 +27,6 @@
 ## 贡献者
 
 - [@Polaris-Ye](https://github.com/Polaris-Ye) — 作者
-- [DeepSeek](https://github.com/deepseek) — 协作开发
 
 ## 许可
 
