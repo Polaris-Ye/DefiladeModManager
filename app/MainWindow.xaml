@@ -1,0 +1,116 @@
+<Window
+    x:Class="DefiladeModManager.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:pages="using:DefiladeModManager.Pages">
+
+    <Grid x:Name="RootGrid" Loaded="RootGrid_Loaded">
+        <NavigationView
+            x:Name="NavView"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            PaneDisplayMode="Left"
+            IsPaneToggleButtonVisible="True"
+            IsPaneOpen="True"
+            OpenPaneLength="240"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            SelectionChanged="NavView_SelectionChanged"
+            Loaded="NavView_Loaded">
+            <!-- 侧栏 pane 背景：WinUI 模板里 PaneNotOverlaying 状态会把 SplitView.PaneBackground
+                 设成 NavigationViewExpandedPaneBackground（默认是 SolidBackgroundFillColorTransparent → 直接透到窗口）。
+                 之前没有 SystemBackdrop 时，透出来的窗口底是 #000 死黑，pane 看起来就是一块纯黑。
+                 现在窗口已启用 Mica（见代码 Window.SystemBackdrop = new MicaBackdrop()），
+                 这里再显式给出标准令牌：透出 Mica，浅色/深色自动适配，不自造颜色。 -->
+            <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
+            </NavigationView.Resources>
+
+            <NavigationView.PaneHeader>
+                <StackPanel VerticalAlignment="Center" Padding="4,0,0,0">
+                    <TextBlock Text="Defilade" FontWeight="SemiBold" FontSize="14" />
+                    <TextBlock Text="Mod Manager" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </NavigationView.PaneHeader>
+
+            <NavigationView.PaneFooter>
+                <StackPanel>
+                    <!-- 游戏检测状态：用 NavigationViewItem 展示，和导航项同一套样式，不自绘边框 -->
+                    <NavigationViewItem x:Name="GameStatusItem" IsTabStop="False">
+                        <NavigationViewItem.Icon>
+                            <FontIcon x:Name="GameStatusIcon" Glyph="&#xE783;" />
+                        </NavigationViewItem.Icon>
+                        <NavigationViewItem.Content>
+                            <StackPanel>
+                                <TextBlock x:Name="GameStatusText" Text="未检测到游戏" FontSize="13"
+                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="GamePathText" Text="请先指定游戏目录" FontSize="11"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </NavigationViewItem.Content>
+                    </NavigationViewItem>
+
+                    <!-- 安装 / 更新 Mod 前置：与游戏检测上下相邻，点击进入前置页面。
+                         · 状态圆点放在 Icon 位置上（绿=正常、红=未安装、橙=待更新），这样侧栏折叠时仍可见；放大到 14px。
+                         · 不再用「下载」字形图标：圆点本身就是这个入口的状态标识。
+                         · 它只是 footer 里的「入口按钮」，绝不能设为 NavigationView.SelectedItem
+                           （不在 MenuItems/FooterMenuItems 正式集合里，选中会抛 ArgumentOutOfRangeException），所以 IsSelected 恒为 false -->
+                    <NavigationViewItem x:Name="InstallPrereqItem" Tag="prereq" IsSelected="False" Tapped="InstallPrereqButton_Click">
+                        <!-- 关键：NavigationViewItem 模板里 IconBox 是 Viewbox(Height=16)，它会把 Icon 内容
+                             等比缩放到 16 高——所以给 PathIcon 设 Width/Height、改圆半径都没用（会被 Viewbox 拉回去）。
+                             大小只能改这里局部覆盖的 IconBox 高度：12 逻辑 px → 200% DPI 下 24 物理 px，
+                             Viewbox 水平居中 → 与上面的图标列在同一条竖线上。 -->
+                        <NavigationViewItem.Resources>
+                            <x:Double x:Key="NavigationViewItemOnLeftIconBoxHeight">12</x:Double>
+                        </NavigationViewItem.Resources>
+                        <NavigationViewItem.Icon>
+                            <!-- 状态圆点：占满 0..16 视口的圆（Viewbox 缩放到上面的 4px），颜色由代码切换（红/橙/绿）。 -->
+                            <PathIcon x:Name="PrereqDot"
+                                      Data="M8,0 A8,8 0 1 1 8,16 A8,8 0 1 1 8,0 Z"
+                                      Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                        </NavigationViewItem.Icon>
+                        <NavigationViewItem.Content>
+                            <TextBlock x:Name="PrereqLabel" Text="安装 Mod 前置" VerticalAlignment="Center" />
+                        </NavigationViewItem.Content>
+                    </NavigationViewItem>
+
+                    <!-- 版本号：展开与收缩时都水平居中 -->
+                    <TextBlock x:Name="VersionText" Text="v0.2.1" FontSize="11"
+                               HorizontalAlignment="Center" TextAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="0,4,0,10" />
+                </StackPanel>
+            </NavigationView.PaneFooter>
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavMods" Content="已安装 Mod" Tag="mods">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE71D;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavNexus" Content="Nexus 浏览" Tag="nexus">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavSettings" Content="设置" Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
+
+        <!-- 底部浮层通知条：不占布局高度，覆盖在内容区下方 -->
+        <InfoBar
+            x:Name="NoticeBar"
+            IsOpen="False"
+            IsClosable="True"
+            Margin="240,0,20,20"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Bottom" />
+    </Grid>
+</Window>

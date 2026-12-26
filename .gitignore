@@ -1,0 +1,23 @@
+# 依赖与构建产物
+.build/
+target/
+
+# 工程内工具链（体积大，按 scripts/ 可重建）
+.tools/
+
+# 本地环境与密钥
+.env
+.env.local
+*.log
+
+# 编辑器
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+
+# WinUI 3 / .NET（app/）构建产物
+app/bin/
+app/obj/

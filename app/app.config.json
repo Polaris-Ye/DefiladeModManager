@@ -1,0 +1,8 @@
+{
+  "Microsoft.WindowsAppSDK.BootstrapInitializeOptions": {
+    "Default": "OnError_DebugBreak_IfDebuggerAttached"
+  },
+  "WindowsAppSdk": {
+    "AutoInitialize": true
+  }
+}
