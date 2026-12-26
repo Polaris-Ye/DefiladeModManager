@@ -16,7 +16,8 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 
 if [ -n "$(git status --porcelain)" ]; then
-  msg="${1:-更新 $(date '+%Y-%m-%d %H:%M')}"
+  # 提交说明默认只写改动范围，不写内部过程/记录
+  msg="${1:-更新代码 $(date '+%Y-%m-%d')}"
   git add -A
   git commit -q -m "$msg"
   echo "已提交：$msg"
