@@ -22,12 +22,14 @@
 ```
 Defilade Mod Manager/
 ├─ .build/            # 构建缓存（gitignore；目前仅 nuget-packages/ 与空的 tmp/）
-├─ .workbuddy/        # 工作区记忆/会话
+├─ .workbuddy/        # 工作区记忆/会话（本地保留，gitignore，不进仓库）
 ├─ app/               # WinUI 3 + C# 桌面应用（唯一主工程；.NET 8 + Windows App SDK）
-├─ archive/           # 历史版本归档（如 legacy-2026-12-24/source.zip：旧 Tauri/React 栈源码）
-├─ docs/              # 文档：ARCHITECTURE / NEXUS_API / NEXUS_BROWSER / UI_WINUI3 / UI_CHARTER / CONVENTIONS / ADR / session-logs
+├─ archive/           # 历史版本归档（本地保留，gitignore，不进仓库）
+├─ docs/              # 文档：ARCHITECTURE / NEXUS_API / NEXUS_BROWSER / UI_WINUI3 / UI_CHARTER / CONVENTIONS / ADR
+│                     # （session-logs/ 为本地会话日志，gitignore，不进仓库）
 ├─ scripts/           # 工程脚本（如 push.sh：一键提交 + 推送 GitHub）
 ├─ .gitignore
+├─ README.md
 ```
 
 > `.tools/`（工程内 Rust/npm 工具链）已于 2026-12-24 随旧栈一起清除，不再是顶层项。
@@ -35,9 +37,10 @@ Defilade Mod Manager/
 规则：
 1. **一个文件必须归属一个目录**：源码进 `app/`，文档进 `docs/`，产物进 `.build/`。根目录禁止散落临时文件（`*.log`、`*.tmp`、`test.*`）。
 2. **命名**：目录 `kebab-case`；C# 类型 `PascalCase`；文档 `UPPER_SNAKE.md`（ADR 用 `ADR-000N-*.md`）。
-3. **禁止提交**：`.build/`、`app/bin/`、`app/obj/`、`*.log`、密钥。
+3. **禁止提交**：`.build/`、`app/bin/`、`app/obj/`、`*.log`、`*.db`、密钥。
 4. **临时文件**：放 `.build/tmp/`，不污染根目录。
 5. **新增顶层项需先更新本文件**；没有归属的新文件不放根目录。
+6. **仓库只保留程序相关的源代码与文档**（用户 2026-12-26 明确要求）：`.workbuddy/`（记忆/对话）、`docs/session-logs/`（会话日志）、`archive/`（历史快照/归档）**只在本地保留、不进仓库**（已列入 `.gitignore`）；本地对话、记忆、开发想法等都不公开。
 
 ## 3. 旧 Tauri/React 栈（已归档）
 

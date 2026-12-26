@@ -9,6 +9,9 @@ target/
 .env
 .env.local
 *.log
+*.db
+*.db-shm
+*.db-wal
 
 # 编辑器
 .idea/
@@ -21,3 +24,11 @@ Thumbs.db
 # WinUI 3 / .NET（app/）构建产物
 app/bin/
 app/obj/
+
+# 只保留程序相关的源代码与文档；以下本地内容不进仓库：
+#  - .workbuddy/  工作区记忆与对话记录（本地保留）
+#  - docs/session-logs/ 会话日志（本地保留）
+#  - archive/     历史快照与旧栈归档（本地保留）
+.workbuddy/
+docs/session-logs/
+archive/
