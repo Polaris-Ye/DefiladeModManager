@@ -21,23 +21,74 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish WinUI 3 app (win-x64)
-        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:RestorePackagesPath="" -o publish/DefiladeModManager
+      - name: Publish self-contained (win-x64)
+        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:SelfContained=true -p:RestorePackagesPath="" -o publish/self-contained
 
-      - name: Package release archive
+      - name: Publish framework-dependent (win-x64)
+        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:SelfContained=false -p:RestorePackagesPath="" -o publish/framework-dependent
+
+      - name: Package portable zips and no-runtime Setup.exe
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
           if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "main") { $tag = "v0.3.0" }
-          $zipName = "DefiladeModManager-$tag-win-x64.zip"
-          Compress-Archive -Path publish/DefiladeModManager/* -DestinationPath "publish/$zipName" -Force
-          echo "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+          $ver = $tag.TrimStart('v')
+          New-Item -ItemType Directory -Force -Path publish/out | Out-Null
+
+          $scZip = "DefiladeModManager-$tag-win-x64-Portable.zip"
+          $fdZip = "DefiladeModManager-$tag-win-x64-FrameworkDependent-Portable.zip"
+          $scSetup = "DefiladeModManager-$tag-win-x64-Setup.exe"
+          $fdSetup = "DefiladeModManager-$tag-win-x64-FrameworkDependent-Setup.exe"
+
+          Compress-Archive -Path publish/self-contained/* -DestinationPath "publish/out/$scZip" -Force
+          Compress-Archive -Path publish/framework-dependent/* -DestinationPath "publish/out/$fdZip" -Force
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after installing Inno Setup"
+          }
+
+          & $iscc scripts/installer.iss `
+            "/DAppVersion=$ver" `
+            "/DSourceDir=publish/self-contained" `
+            "/DOutputDir=publish/out" `
+            "/DOutputBaseFilename=$scSetup" `
+            "/DVariantSuffix="
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $iscc scripts/installer.iss `
+            "/DAppVersion=$ver" `
+            "/DSourceDir=publish/framework-dependent" `
+            "/DOutputDir=publish/out" `
+            "/DOutputBaseFilename=$fdSetup" `
+            "/DVariantSuffix= (Need .NET 8 Runtime)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          echo "SC_ZIP=$scZip" >> $env:GITHUB_ENV
+          echo "FD_ZIP=$fdZip" >> $env:GITHUB_ENV
+          echo "SC_SETUP=$scSetup" >> $env:GITHUB_ENV
+          echo "FD_SETUP=$fdSetup" >> $env:GITHUB_ENV
+          echo "TAG=$tag" >> $env:GITHUB_ENV
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Defilade Mod Manager ${{ github.ref_name }}
+          body: |
+            ## 下载选择
+
+            | 文件 | 说明 | 适合人群 |
+            | --- | --- | --- |
+            | `${{ env.SC_SETUP }}` | **中文安装版（自带 .NET 运行时，推荐）** | 绝大多数玩家，双击安装即可使用 |
+            | `${{ env.SC_ZIP }}` | **便携免安装版（自带 .NET 运行时）** | 喜欢绿色版 / 不写入系统快捷方式 |
+            | `${{ env.FD_SETUP }}` | **中文安装版（轻量，不含 .NET 运行时）** | 本机已安装 .NET 8 Desktop Runtime |
+            | `${{ env.FD_ZIP }}` | **便携免安装版（轻量，不含 .NET 运行时）** | 本机已有 .NET 8 且偏好绿色版 |
+
+            > 全部安装包均为简体中文界面，免管理员权限可默认安装到当前用户目录，覆盖安装即可升级；卸载时保留 `%APPDATA%\com.defilade.modmanager` 中的配组与设置。
           generate_release_notes: true
-          files: publish/${{ env.ZIP_NAME }}
+          files: publish/out/*
           draft: false
           prerelease: false
