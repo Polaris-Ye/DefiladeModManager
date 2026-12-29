@@ -39,7 +39,6 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-SetupIconFile=
 UninstallDisplayName=Defilade Mod Manager
 DisableProgramGroupPage=auto
 

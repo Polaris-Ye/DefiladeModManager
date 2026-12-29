@@ -35,15 +35,25 @@ jobs:
           $ver = $tag.TrimStart('v')
           New-Item -ItemType Directory -Force -Path publish/out | Out-Null
 
+          $scSource = (Resolve-Path publish/self-contained).Path
+          $fdSource = (Resolve-Path publish/framework-dependent).Path
+          $outAbs = (Resolve-Path publish/out).Path
+
           $scZip = "DefiladeModManager-$tag-win-x64-Portable.zip"
           $fdZip = "DefiladeModManager-$tag-win-x64-FrameworkDependent-Portable.zip"
           $scSetup = "DefiladeModManager-$tag-win-x64-Setup.exe"
           $fdSetup = "DefiladeModManager-$tag-win-x64-FrameworkDependent-Setup.exe"
+          $scSetupBase = [System.IO.Path]::GetFileNameWithoutExtension($scSetup)
+          $fdSetupBase = [System.IO.Path]::GetFileNameWithoutExtension($fdSetup)
 
           Compress-Archive -Path publish/self-contained/* -DestinationPath "publish/out/$scZip" -Force
           Compress-Archive -Path publish/framework-dependent/* -DestinationPath "publish/out/$fdZip" -Force
 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
@@ -53,17 +63,17 @@ jobs:
 
           & $iscc scripts/installer.iss `
             "/DAppVersion=$ver" `
-            "/DSourceDir=publish/self-contained" `
-            "/DOutputDir=publish/out" `
-            "/DOutputBaseFilename=$scSetup" `
+            "/DSourceDir=$scSource" `
+            "/DOutputDir=$outAbs" `
+            "/DOutputBaseFilename=$scSetupBase" `
             "/DVariantSuffix="
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           & $iscc scripts/installer.iss `
             "/DAppVersion=$ver" `
-            "/DSourceDir=publish/framework-dependent" `
-            "/DOutputDir=publish/out" `
-            "/DOutputBaseFilename=$fdSetup" `
+            "/DSourceDir=$fdSource" `
+            "/DOutputDir=$outAbs" `
+            "/DOutputBaseFilename=$fdSetupBase" `
             "/DVariantSuffix= (Need .NET 8 Runtime)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

@@ -1,0 +1,63 @@
+name: Bug 反馈
+description: 报告功能异常、界面错乱或崩溃问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填写完整信息，方便快速复现和定位问题。
+        > ⚠️ 提交日志或截图前，请确认已隐藏或打码您的 Nexus API Key / 翻译 API Key。
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 可在左下角侧栏或「设置 → 关于」中查看，例如 v0.3.0
+      placeholder: v0.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: 安装方式
+      options:
+        - 中文安装版（自带 .NET 运行时，Setup.exe）
+        - 中文安装版（轻量，需 .NET 8 运行时，FrameworkDependent-Setup.exe）
+        - 便携版（自带 .NET 运行时，Portable.zip）
+        - 便携版（轻量，需 .NET 8 运行时，FrameworkDependent-Portable.zip）
+        - 源码自行构建
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows 系统版本
+      description: 例如 Windows 11 24H2 / Windows 10 22H2
+      placeholder: Windows 11 24H2 (x64)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 发生了什么异常？期望的结果是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序列出触发问题的操作步骤
+      placeholder: |
+        1. 打开软件并进入「...」页面
+        2. 点击「...」
+        3. 出现错误提示「...」
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图（可选）
+      description: 崩溃日志位于 `%APPDATA%\com.defilade.modmanager\crash.log`，内置浏览器日志位于同目录 `browser.log`；可直接拖入截图。
+    validations:
+      required: false

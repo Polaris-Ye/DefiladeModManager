@@ -1,0 +1,26 @@
+name: 使用求助
+description: 安装、检测游戏、使用 Nexus 或汉化功能时遇到疑问
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      placeholder: v0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: 遇到的问题或疑问
+      description: 请描述具体现象或想了解的操作方式
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试过的操作（可选）
+      description: 例如是否已配置 Nexus API Key、是否已安装 DefiladeSE 前置等
+    validations:
+      required: false
