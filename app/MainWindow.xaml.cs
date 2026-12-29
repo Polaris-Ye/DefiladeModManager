@@ -129,6 +129,25 @@ public sealed partial class MainWindow : Window
         catch { /* ignore */ }
     }
 
+    /// <summary>最近一次检查到的软件本体更新信息（由 SettingsPage 读取）。</summary>
+    public AppUpdateService.AppUpdateInfo? LatestAppUpdate { get; set; }
+
+    /// <summary>更新侧栏「设置」导航项的软件新版本角标与版本号提示。</summary>
+    public void UpdateAppUpdateBadge(bool hasUpdate, string? latestVersion)
+    {
+        try
+        {
+            SettingsUpdateBadge.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
+            if (VersionText is not null)
+            {
+                VersionText.Text = hasUpdate && !string.IsNullOrWhiteSpace(latestVersion)
+                    ? $"v{_state.AppVersion} · 有新版 v{latestVersion}"
+                    : $"v{_state.AppVersion}";
+            }
+        }
+        catch { /* ignore */ }
+    }
+
     /// <summary>后台检测汉化补丁状态并同步侧栏入口的提示与文案。</summary>
     public void RefreshPatchStatus()
     {
@@ -535,6 +554,20 @@ public sealed partial class MainWindow : Window
 
         if (_modsPage is not null) _ = _modsPage.ReloadAsync(detectGame: false);
         if (_state.NexusConfigured) _ = AutoCheckModsUpdatesAsync();
+        _ = CheckAppUpdateSilentAsync();
+    }
+
+    private async Task CheckAppUpdateSilentAsync()
+    {
+        try
+        {
+            var info = await AppUpdateService.CheckLatestAsync(_state.AppVersion);
+            LatestAppUpdate = info;
+            UpdateAppUpdateBadge(info.HasUpdate, info.LatestVersion);
+            if (info.HasUpdate)
+                ShowNotice($"发现软件新版本 v{info.LatestVersion}，可到「设置 → 关于」一键更新");
+        }
+        catch { /* 静默忽略离线或未发布情形 */ }
     }
 
     private async Task AutoCheckModsUpdatesAsync()

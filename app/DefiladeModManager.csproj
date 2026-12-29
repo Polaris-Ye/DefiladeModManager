@@ -1,7 +1,7 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>DefiladeModManager</RootNamespace>
@@ -32,7 +32,7 @@
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
-  <!-- unpackaged（非 MSIX）运行时所需的启动配置：bootstrapper 自动初始化 + 输出 app.config.json -->
+  <!-- unpackaged锛堥潪 MSIX锛夎繍琛屾椂鎵€闇€鐨勫惎鍔ㄩ厤缃細bootstrapper 鑷姩鍒濆鍖?+ 杈撳嚭 app.config.json -->
   <ItemGroup>
     <AppConfigContent Include="app.config.json" />
   </ItemGroup>

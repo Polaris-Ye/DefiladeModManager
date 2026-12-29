@@ -35,7 +35,7 @@ public sealed class NexusClient
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/0.3");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/" + AppState.ReadAssemblyVersion());
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
     }

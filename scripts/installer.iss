@@ -58,4 +58,4 @@ Name: "{group}\卸载 Defilade Mod Manager"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Defilade Mod Manager"; Filename: "{app}\DefiladeModManager.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\DefiladeModManager.exe"; Description: "{cm:LaunchProgram,Defilade Mod Manager}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\DefiladeModManager.exe"; Description: "{cm:LaunchProgram,Defilade Mod Manager}"; WorkingDir: "{app}"; Flags: nowait postinstall

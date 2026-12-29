@@ -88,7 +88,7 @@
                     </NavigationViewItem>
 
                     <!-- 版本号：展开与收缩时都水平居中 -->
-                    <TextBlock x:Name="VersionText" Text="v0.3.0" FontSize="11"
+                    <TextBlock x:Name="VersionText" Text="v0.4.0" FontSize="11"
                                HorizontalAlignment="Center" TextAlignment="Center"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="0,4,0,10" />
                 </StackPanel>
@@ -112,6 +112,9 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" FontSize="16" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="SettingsUpdateBadge" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 

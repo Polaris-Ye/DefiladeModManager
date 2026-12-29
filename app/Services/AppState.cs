@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using DefiladeModManager.Models;
 
 namespace DefiladeModManager.Services;
@@ -20,7 +21,25 @@ public sealed class AppState
     public string NexusCacheDir { get; private set; }
     public string DbPath => Store.DbPath;
     public NexusClient Nexus { get; }
-    public string AppVersion => "0.3.0";
+    public string AppVersion => ReadAssemblyVersion();
+
+    /// <summary>从程序集元数据（csproj &lt;Version&gt;）读取当前软件版本，剥离 +commit 与前导 v。</summary>
+    public static string ReadAssemblyVersion()
+    {
+        try
+        {
+            var asm = typeof(AppState).Assembly;
+            var info = asm.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                var cut = info.Split('+')[0].Split('-')[0].TrimStart('v', 'V');
+                if (!string.IsNullOrWhiteSpace(cut)) return cut;
+            }
+            var v = asm.GetName().Version;
+            return v is not null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "0.0.0";
+        }
+        catch { return "0.0.0"; }
+    }
     private bool _cacheCustomized;
     private string PathsConfigPath => Path.Combine(DefaultDataDir, "paths.json");
 

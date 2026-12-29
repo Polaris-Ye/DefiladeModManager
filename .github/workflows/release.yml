@@ -21,18 +21,38 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish self-contained (win-x64)
-        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:SelfContained=true -p:RestorePackagesPath="" -o publish/self-contained
-
-      - name: Publish framework-dependent (win-x64)
-        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:SelfContained=false -p:RestorePackagesPath="" -o publish/framework-dependent
-
-      - name: Package portable zips and no-runtime Setup.exe
+      - name: Resolve and verify version
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "main") { $tag = "v0.3.0" }
-          $ver = $tag.TrimStart('v')
+          $csproj = Get-Content app/DefiladeModManager.csproj -Raw
+          if ($csproj -notmatch '<Version>\s*([^<\s]+)\s*</Version>') {
+            throw "Missing <Version> in app/DefiladeModManager.csproj"
+          }
+          $projVer = $Matches[1].Trim().TrimStart('v', 'V')
+          $refName = "${{ github.ref_name }}"
+          if ([string]::IsNullOrWhiteSpace($refName) -or $refName -eq "main") {
+            $tag = "v$projVer"
+          } else {
+            $tag = $refName
+            $tagVer = $tag.TrimStart('v', 'V')
+            if ($tagVer -ne $projVer) {
+              throw "Tag version ($tagVer) does not match app/DefiladeModManager.csproj <Version> ($projVer). Bump <Version> before tagging."
+            }
+          }
+          echo "TAG=$tag" >> $env:GITHUB_ENV
+          echo "VER=$projVer" >> $env:GITHUB_ENV
+
+      - name: Publish self-contained (win-x64)
+        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:Version=${{ env.VER }} -p:SelfContained=true -p:RestorePackagesPath="" -o publish/self-contained
+
+      - name: Publish framework-dependent (win-x64)
+        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:Version=${{ env.VER }} -p:SelfContained=false -p:RestorePackagesPath="" -o publish/framework-dependent
+
+      - name: Package portable zips and Chinese Setup.exe installers
+        shell: pwsh
+        run: |
+          $tag = $env:TAG
+          $ver = $env:VER
           New-Item -ItemType Directory -Force -Path publish/out | Out-Null
 
           $scSource = (Resolve-Path publish/self-contained).Path
@@ -81,12 +101,11 @@ jobs:
           echo "FD_ZIP=$fdZip" >> $env:GITHUB_ENV
           echo "SC_SETUP=$scSetup" >> $env:GITHUB_ENV
           echo "FD_SETUP=$fdSetup" >> $env:GITHUB_ENV
-          echo "TAG=$tag" >> $env:GITHUB_ENV
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Defilade Mod Manager ${{ github.ref_name }}
+          name: Defilade Mod Manager ${{ env.TAG }}
           body: |
             ## 下载选择
 

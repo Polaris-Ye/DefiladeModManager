@@ -9,6 +9,7 @@ public sealed partial class SettingsPage : Page
 {
     private readonly MainWindow _host;
     private readonly AppState _state;
+    private AppUpdateService.AppUpdateInfo? _latestAppUpdate;
 
     public SettingsPage(MainWindow host, AppState state)
     {
@@ -40,6 +41,7 @@ public sealed partial class SettingsPage : Page
             "WinUI 3 · .NET 8 · Windows App SDK 1.8 · 系统背景材质\n" +
             $"数据目录：{_state.DbPath}（SQLite）\n" +
             $"系统：{Environment.OSVersion.VersionString}";
+        RenderAppUpdateState(_host.LatestAppUpdate);
     }
 
     private void SaveKey_Click(object sender, RoutedEventArgs e)
@@ -201,6 +203,123 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             _host.ShowNotice("恢复默认路径失败：" + ex.Message, true);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 软件本体更新检查与自动更新
+    // -----------------------------------------------------------------------
+
+    private void RenderAppUpdateState(AppUpdateService.AppUpdateInfo? info)
+    {
+        _latestAppUpdate = info;
+        if (info is null)
+        {
+            AppUpdateStatusText.Text = "点击「检查软件更新」获取 GitHub 上的最新版本。";
+            ApplyAppUpdateButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!info.HasUpdate)
+        {
+            AppUpdateButtonReset();
+            AppUpdateStatusText.Text = string.IsNullOrEmpty(info.LatestVersion)
+                ? $"当前已是最新版本（v{_state.AppVersion}）。"
+                : $"当前已是最新版本（v{info.LatestVersion}）。";
+            ApplyAppUpdateButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AppUpdateButtonReset();
+        var notes = (info.ReleaseNotes ?? "").Trim();
+        var shortNotes = notes.Length > 180 ? notes[..180].Replace('\n', ' ') + "…" : notes.Replace('\n', ' ');
+        AppUpdateStatusText.Text = string.IsNullOrWhiteSpace(shortNotes)
+            ? $"发现新版本 v{info.LatestVersion}（当前 v{info.CurrentVersion}）。"
+            : $"发现新版本 v{info.LatestVersion}（当前 v{info.CurrentVersion}）：{shortNotes}";
+        ApplyAppUpdateButtonText.Text = $"立即更新到 v{info.LatestVersion}";
+        ApplyAppUpdateButton.Visibility = Visibility.Visible;
+        ApplyAppUpdateButton.IsEnabled = true;
+    }
+
+    private void AppUpdateButtonReset()
+    {
+        AppUpdateProgress.Visibility = Visibility.Collapsed;
+        AppUpdateProgress.Value = 0;
+        CheckAppUpdateButton.IsEnabled = true;
+        CheckAppUpdateButtonText.Text = "检查软件更新";
+        ApplyAppUpdateButton.IsEnabled = true;
+    }
+
+    private async void CheckAppUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        CheckAppUpdateButton.IsEnabled = false;
+        CheckAppUpdateButtonText.Text = "检查中…";
+        ApplyAppUpdateButton.IsEnabled = false;
+        try
+        {
+            var info = await AppUpdateService.CheckLatestAsync(_state.AppVersion);
+            _host.LatestAppUpdate = info;
+            _host.UpdateAppUpdateBadge(info.HasUpdate, info.LatestVersion);
+            RenderAppUpdateState(info);
+            _host.ShowNotice(info.HasUpdate
+                ? $"发现新版本 v{info.LatestVersion}（当前 v{info.CurrentVersion}）"
+                : $"当前已是最新版本（v{_state.AppVersion}）");
+        }
+        catch (Exception ex)
+        {
+            AppUpdateButtonReset();
+            AppUpdateStatusText.Text = "检查更新失败：" + ex.Message;
+            _host.ShowNotice("检查软件更新失败：" + ex.Message, true);
+        }
+    }
+
+    private async void ApplyAppUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var info = _latestAppUpdate;
+        if (info is null || !info.HasUpdate) return;
+        var assetDesc = string.IsNullOrEmpty(info.AssetName) ? "GitHub Releases 页面" : info.AssetName;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = $"更新到 v{info.LatestVersion}",
+            Content = (info.IsInstallerAsset && File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "unins000.exe")))
+                ? $"将自动下载 {assetDesc}，并自动关闭当前软件、完成覆盖安装后重新打开。\n\n您的 Mod、配组与设置均会保留。"
+                : $"将自动下载 {assetDesc}，退出当前软件替换文件后重新启动。\n\n您的 Mod、配组与设置均会保留。",
+            PrimaryButtonText = "立即更新",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        CheckAppUpdateButton.IsEnabled = false;
+        ApplyAppUpdateButton.IsEnabled = false;
+        AppUpdateProgress.Visibility = Visibility.Visible;
+        AppUpdateProgress.IsIndeterminate = false;
+        AppUpdateProgress.Value = 0;
+        AppUpdateStatusText.Text = $"正在下载 {assetDesc} …";
+        try
+        {
+            var progress = new Progress<double>(p =>
+            {
+                AppUpdateProgress.Value = p;
+                AppUpdateStatusText.Text = $"正在下载 {assetDesc} … {p:0}%";
+            });
+            var (shouldExit, msg) = await AppUpdateService.DownloadAndApplyAsync(info, progress);
+            AppUpdateStatusText.Text = msg;
+            _host.ShowNotice(msg);
+            if (shouldExit)
+            {
+                await Task.Delay(900);
+                Application.Current.Exit();
+            }
+            else
+            {
+                AppUpdateButtonReset();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppUpdateButtonReset();
+            AppUpdateStatusText.Text = "自动更新失败：" + ex.Message;
+            _host.ShowNotice("自动更新失败：" + ex.Message, true);
         }
     }
 

@@ -28,7 +28,7 @@ public static class LocalizationPatchService
     private static HttpClient CreateHttp()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/0.3.0");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/" + AppState.ReadAssemblyVersion());
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }

@@ -42,15 +42,13 @@ public sealed partial class PrereqPage : Page
             var st = await Task.Run(() => PrereqService.Check(gameDir));
             _st = st;
 
-            // 用已有远程信息重算 NeedsUpdate；没有远程信息时用缓存/指纹兜底
             st.NeedsUpdate = PrereqService.ResolveNeedsUpdate(_state, st, _remote?.Version);
             if (_remote is not null) PrereqService.ApplyRemote(st, _remote);
 
             Render();
             _host.ApplyPrereqStatus(st.Installed, st.NeedsUpdate);
 
-            // 首次进页面且还没拉过远程：后台自动查一次（有 key 才会成功）
-            if (_remote is null && _state.NexusConfigured && st.Installed)
+            if (_remote is null && _state.NexusConfigured)
                 _ = CheckUpdateAsync(showDialog: false);
         }
         catch (Exception ex)
@@ -64,29 +62,27 @@ public sealed partial class PrereqPage : Page
         var st = _st;
         if (st is null) return;
 
-        // 状态横幅
         if (!st.Installed)
         {
-            StatusIcon.Glyph = "\uE783"; // Warning
+            StatusIcon.Glyph = "\uE783";
             StatusIcon.Foreground = Res("SystemFillColorCriticalBrush");
             StatusText.Text = "未安装";
         }
         else if (st.NeedsUpdate)
         {
-            StatusIcon.Glyph = "\uE896"; // Sync/update
+            StatusIcon.Glyph = "\uE896";
             StatusIcon.Foreground = Res("SystemFillColorCautionBrush");
             StatusText.Text = "待更新";
         }
         else
         {
-            StatusIcon.Glyph = "\uE73E"; // CheckMark
+            StatusIcon.Glyph = "\uE73E";
             StatusIcon.Foreground = Res("SystemFillColorSuccessBrush");
             StatusText.Text = "正常";
         }
 
         DescriptionText.Text = st.Description;
 
-        // 本地信息
         LocalVersionText.Text = "已安装版本：" + (string.IsNullOrEmpty(st.Version) ? (st.Installed ? "（未能读到版本号）" : "—") : "v" + st.Version);
         LocalDetailsText.Text = st.Details ?? "";
         LocalSourceText.Text = string.IsNullOrEmpty(st.VersionSource) ? "" : "版本来源：" + st.VersionSource;
@@ -94,7 +90,6 @@ public sealed partial class PrereqPage : Page
             ? "（尚未检测到游戏目录）"
             : System.IO.Path.Combine(_state.GameDir, "mods", PrereqService.RuntimeDirName);
 
-        // 远程信息
         if (_remote is not null)
         {
             RemoteVersionText.Text = "最新版本：v" + _remote.Version;
@@ -112,40 +107,38 @@ public sealed partial class PrereqPage : Page
             RemoteTimeText.Text = "";
         }
 
-        // 按钮文案与可用性
         if (st.Installed && st.NeedsUpdate)
         {
-            InstallButtonText.Text = "更新到最新";
+            InstallButtonText.Text = string.IsNullOrEmpty(_remote?.Version) ? "更新到最新" : $"更新到 v{_remote!.Version}";
             InstallButtonIcon.Glyph = "\uE896";
         }
         else if (st.Installed)
         {
-            InstallButtonText.Text = "重装 / 离线安装…";
+            InstallButtonText.Text = "重新安装";
             InstallButtonIcon.Glyph = "\uE8B7";
         }
         else
         {
-            InstallButtonText.Text = "初次安装";
+            InstallButtonText.Text = "安装 DefiladeSE";
             InstallButtonIcon.Glyph = "\uE710";
         }
 
-        // 未检测到游戏时，安装/卸载不可用
         bool hasGame = !string.IsNullOrWhiteSpace(_state.GameDir) && System.IO.Directory.Exists(_state.GameDir);
         InstallButton.IsEnabled = hasGame;
+        ManualZipButton.IsEnabled = hasGame;
         UninstallButton.IsEnabled = hasGame && st.Installed;
         CheckUpdateButton.IsEnabled = _state.NexusConfigured && hasGame;
 
-        // 提醒条
         if (!hasGame)
         {
             _infoTimer?.Stop();
             PageInfoBar.Severity = InfoBarSeverity.Warning;
             PageInfoBar.Title = "尚未检测到 Defilade，请先到「已安装 Mod」页检测游戏";
+            PageInfoBar.Message = "";
             PageInfoBar.IsOpen = true;
         }
-        else if (!st.MissingBackup && st.Installed)
+        else if (st.Installed && !st.MissingBackup)
         {
-            // 有原版备份是正常情况，不需要长期提示
             PageInfoBar.IsOpen = false;
         }
         else if (st.Installed && st.MissingBackup)
@@ -186,7 +179,7 @@ public sealed partial class PrereqPage : Page
     }
 
     // -----------------------------------------------------------------------
-    // 检测状态
+    // 检测状态 / 检查更新
     // -----------------------------------------------------------------------
 
     private async void DetectButton_Click(object sender, RoutedEventArgs e)
@@ -214,10 +207,6 @@ public sealed partial class PrereqPage : Page
             DetectButtonText.Text = "检测状态";
         }
     }
-
-    // -----------------------------------------------------------------------
-    // 检查更新
-    // -----------------------------------------------------------------------
 
     private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
     {
@@ -251,7 +240,7 @@ public sealed partial class PrereqPage : Page
                 if (!st.Installed)
                     _host.ShowNotice($"DefiladeSE 未安装；Nexus 最新版本 v{remote.Version}");
                 else if (st.NeedsUpdate)
-                    _host.ShowNotice($"发现新版本 v{remote.Version}（已装 v{st.Version ?? "?"}），点「更新到最新」");
+                    _host.ShowNotice($"发现新版本 v{remote.Version}（已装 v{st.Version ?? "?"}），点「更新到 v{remote.Version}」");
                 else
                     _host.ShowNotice($"DefiladeSE 已是最新（v{st.Version ?? remote.Version}）");
             }
@@ -268,46 +257,36 @@ public sealed partial class PrereqPage : Page
     }
 
     // -----------------------------------------------------------------------
-    // 安装 / 更新
+    // 安装 / 更新（统一半自动内置浏览器流程 + 本地 zip 兜底）
     // -----------------------------------------------------------------------
 
     private async void InstallButton_Click(object sender, RoutedEventArgs e)
     {
-        var st = _st;
-        bool hasGame = !string.IsNullOrWhiteSpace(_state.GameDir) && System.IO.Directory.Exists(_state.GameDir);
-        if (!hasGame)
+        if (!HasValidGameDir())
         {
             ShowError("尚未检测到游戏目录，请先到「已安装 Mod」页检测游戏。");
             return;
         }
-
-        bool needUpdate = st is { Installed: true, NeedsUpdate: true };
-
-        // 待更新时先问：半自动更新（打开下载页 + 自动识别下载好的 zip）还是手动选择压缩包
-        if (needUpdate)
+        if (IsGameRunning())
         {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = "更新 DefiladeSE",
-                Content = $"已安装 v{st!.Version ?? "?"}，Nexus 最新 v{_remote?.Version ?? "?"}。\n\n" +
-                          "• 半自动更新：打开 Nexus 下载页，点一次「Manual download」后管理器自动识别并安装（无需 Premium）\n" +
-                          "• 手动安装：自己选一个已下载的压缩包",
-                PrimaryButtonText = "半自动更新",
-                SecondaryButtonText = "选择已下载的压缩包…",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            var result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.None) return;
-            if (result == ContentDialogResult.Primary)
-            {
-                await SemiAutoUpdateAsync();
-                return;
-            }
-            // Secondary → 走下面的手动选包
+            ShowError("游戏正在运行：请先关闭 Defilade 再操作前置运行时。");
+            return;
         }
-        // 选压缩包
+        var st = _st;
+        if (st is not null && !st.Installed && _remote is null && _state.NexusConfigured)
+            _ = CheckUpdateAsync(showDialog: false);
+
+        bool isUpdate = st is { Installed: true };
+        await ShowBrowserDialogAsync(isUpdate);
+    }
+
+    private async void ManualZipButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!HasValidGameDir())
+        {
+            ShowError("尚未检测到游戏目录，请先到「已安装 Mod」页检测游戏。");
+            return;
+        }
         string? path;
         try
         {
@@ -325,48 +304,13 @@ public sealed partial class PrereqPage : Page
             ShowError("打开文件选择器失败：" + ex.Message);
             return;
         }
-
-        await InstallFromZipAsync(path, needUpdate);
+        await InstallFromZipAsync(path, isUpdate: _st is { Installed: true }, cleanupAfter: false);
     }
 
-    // -----------------------------------------------------------------------
-    // 半自动更新：打开 Nexus 下载页 → 用户点一次 Manual download → 自动识别并安装
-    // -----------------------------------------------------------------------
+    private bool HasValidGameDir() =>
+        !string.IsNullOrWhiteSpace(_state.GameDir) && System.IO.Directory.Exists(_state.GameDir);
 
-    private async Task SemiAutoUpdateAsync()
-    {
-        var downloads = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        var fileName = _remote?.FileName;
-        var prefix = PrereqService.OpenNexusDownloadPage(fileName);
-        var since = DateTime.Now;
-
-        ShowOk("已打开 Nexus 下载页",
-            "在页面里点一次「Manual download」（免费账号即可）。管理器会自动检测下载好的压缩包并安装，无需再回来选择文件。");
-
-        // 轮询下载目录：最多等 3 分钟，每 2 秒看一次
-        var deadline = DateTime.Now.AddMinutes(3);
-        string? zip = null;
-        while (DateTime.Now < deadline)
-        {
-            await Task.Delay(2000);
-            zip = PrereqService.FindNewDownloadZip(downloads, prefix, since);
-            if (zip is not null) break;
-        }
-
-        if (zip is null)
-        {
-            ShowError("没有在下载目录发现新的压缩包，可改为手动选择已下载的文件。");
-            return;
-        }
-
-        // 稍等片刻确保浏览器写完文件
-        try { await Task.Delay(800); } catch { }
-        _host.ShowNotice("已检测到下载文件：" + System.IO.Path.GetFileName(zip));
-        await InstallFromZipAsync(zip, isUpdate: true);
-    }
-
-    private async Task InstallFromZipAsync(string path, bool isUpdate)
+    private async Task InstallFromZipAsync(string path, bool isUpdate, bool cleanupAfter)
     {
         if (IsGameRunning())
         {
@@ -382,7 +326,6 @@ public sealed partial class PrereqPage : Page
 
             var st = await Task.Run(() => PrereqService.Check(gameDir));
             _st = st;
-            // 刚装完，如果之前有远程信息就用它判断是否还待更新
             st.NeedsUpdate = PrereqService.ResolveNeedsUpdate(_state, st, _remote?.Version);
             Render();
             _host.ApplyPrereqStatus(st.Installed, st.NeedsUpdate);
@@ -397,8 +340,194 @@ public sealed partial class PrereqPage : Page
         }
         finally
         {
-            InstallButton.IsEnabled = true;
+            InstallButton.IsEnabled = HasValidGameDir();
             Render();
+            if (cleanupAfter)
+            {
+                try { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 内置浏览器半自动安装/更新（首次安装与更新同一路径）
+    // -----------------------------------------------------------------------
+
+    private static Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> GetOrCreateWebEnvAsync() =>
+        Controls.NexusBrowser.GetSharedEnvironmentAsync();
+
+    private async Task ShowBrowserDialogAsync(bool isUpdate)
+    {
+        var url = PrereqService.NexusUrl + "?tab=files";
+        var web = new WebView2
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            MinHeight = 460,
+            MinWidth = 640,
+        };
+        void LogInit(string text)
+        {
+            try
+            {
+                var dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "com.defilade.modmanager");
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "browser.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [PrereqDialog] {text}\r\n");
+            }
+            catch { /* ignore */ }
+        }
+        var statusText = new TextBlock
+        {
+            Style = Application.Current.Resources["MutedTextStyle"] as Style,
+            Text = "正在打开 Nexus 下载页…",
+            Margin = new Thickness(0, 8, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var host = new Grid();
+        host.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(web, 0);
+        Grid.SetRow(statusText, 1);
+        host.Children.Add(web);
+        host.Children.Add(statusText);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = isUpdate ? "更新 DefiladeSE" : "安装 DefiladeSE",
+            Content = host,
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.None,
+        };
+
+        web.CoreWebView2Initialized += (_, args) =>
+        {
+            var msg = args.Exception is null ? "(none)" : args.Exception.ToString();
+            LogInit("CoreWebView2Initialized: exception=" + msg);
+            if (args.Exception is not null)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                    statusText.Text = "内置浏览器初始化失败：" + args.Exception.Message);
+            }
+        };
+
+        void OnDownloadStarting(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2DownloadStartingEventArgs args)
+        {
+            args.Handled = true;
+            var tempZip = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"DefiladeSE-{Guid.NewGuid():N}.zip");
+            try { args.ResultFilePath = tempZip; } catch { tempZip = args.ResultFilePath; }
+            var path = args.ResultFilePath;
+            var name = System.IO.Path.GetFileName(path);
+            DispatcherQueue.TryEnqueue(() => statusText.Text = "检测到下载：" + name + "，准备安装…");
+            var op = args.DownloadOperation;
+            if (op is null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1500);
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        try { dialog.Hide(); } catch { }
+                        await InstallFromZipAsync(path, isUpdate, cleanupAfter: true);
+                    });
+                });
+                return;
+            }
+            op.StateChanged += (_, __) =>
+            {
+                var st = op.State;
+                if (st == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Completed)
+                {
+                    var result = path;
+                    try
+                    {
+                        var actual = op.ResultFilePath;
+                        if (!string.IsNullOrEmpty(actual)) result = actual;
+                    }
+                    catch { /* 用捕获值兜底 */ }
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        try { dialog.Hide(); } catch { }
+                        await InstallFromZipAsync(result, isUpdate, cleanupAfter: true);
+                    });
+                }
+                else if (st == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Interrupted)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        statusText.Text = "下载被中断（可重新点一次 Manual download，或改用「本地压缩包…」）。";
+                    });
+                }
+            };
+        }
+
+        void Wire(Microsoft.Web.WebView2.Core.CoreWebView2 core)
+        {
+            LogInit("wired, navigating");
+            core.DownloadStarting += OnDownloadStarting;
+            core.NavigationCompleted += (_, e) =>
+            {
+                var ok = e.IsSuccess;
+                var status = e.WebErrorStatus;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    statusText.Text = ok
+                        ? "请在页面里点一次「Manual download」（免费账号即可），管理器会自动捕获并安装。"
+                        : "页面加载失败：" + status;
+                });
+            };
+            core.Navigate(url);
+        }
+
+        async Task InitAsync(bool retryAfterLoaded)
+        {
+            try
+            {
+                var env = await GetOrCreateWebEnvAsync();
+                LogInit($"EnsureCoreWebView2Async(env) begin, retry={retryAfterLoaded}");
+                await web.EnsureCoreWebView2Async(env);
+                var core = web.CoreWebView2;
+                LogInit($"after EnsureCoreWebView2Async(env): core={(core is null ? "null" : "ok")}");
+                if (core is not null)
+                {
+                    Wire(core);
+                    return;
+                }
+                if (!retryAfterLoaded)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        statusText.Text = "正在准备内置浏览器…";
+                        web.Loaded += (_, _) => _ = InitAsync(retryAfterLoaded: true);
+                    });
+                    return;
+                }
+                DispatcherQueue.TryEnqueue(() => statusText.Text = "内置浏览器不可用（WebView2 运行时缺失？）");
+            }
+            catch (Exception ex)
+            {
+                LogInit("EnsureCoreWebView2Async failed: " + ex);
+                DispatcherQueue.TryEnqueue(() => statusText.Text = "内置浏览器初始化失败：" + ex.Message);
+            }
+        }
+
+        void RunInit()
+        {
+            try { _ = InitAsync(retryAfterLoaded: false); } catch { /* InitAsync 内部已兜底 */ }
+        }
+        dialog.Opened += (_, __) => RunInit();
+
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            LogInit("dialog.ShowAsync failed: " + ex);
+            ShowError("打开内置浏览器失败：" + ex.Message);
         }
     }
 
@@ -460,232 +589,5 @@ public sealed partial class PrereqPage : Page
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 半自动更新（内置浏览器）：标准 ContentDialog + Microsoft.UI.Xaml.Controls.WebView2
-    //   1) 在应用内打开 Nexus 下载页，用户登录后点一次「Manual download」
-    //   2) WebView2 的 CoreWebView2.DownloadStarting 事件里拿到下载文件路径
-    //   3) 直接在应用内触发安装（isUpdate:true）
-    // 相较于旧版（系统浏览器 + 轮询下载目录），这条路不依赖浏览器把文件落到 Downloads，
-    // 也不需要在外部窗口点来点去；WebView2 的 DownloadStarting 是本轮的核心能力。
-    // -----------------------------------------------------------------------
-
-    private async void OpenBrowserDownload_Click(object sender, RoutedEventArgs e)
-    {
-        if (_state.GameDir is null)
-        {
-            ShowError("尚未检测到游戏目录，请先到「已安装 Mod」页检测游戏。");
-            return;
-        }
-        await ShowBrowserDialogAsync();
-    }
-
-    /// <summary>
-    /// 复用 NexusBrowser 的共享 WebView2 环境：
-    ///   %LOCALAPPDATA%\com.defilade.modmanager\webview2 + --no-sandbox。
-    /// </summary>
-    private static Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> GetOrCreateWebEnvAsync() =>
-        Controls.NexusBrowser.GetSharedEnvironmentAsync();
-
-    private async Task ShowBrowserDialogAsync()
-    {
-        var url = PrereqService.NexusUrl + "?tab=files";
-        var web = new WebView2
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            MinHeight = 460,
-            MinWidth = 640,
-        };
-        // 失败的真正原因（可能发生在对话框已关闭、DispatcherQueue 已销毁时）写入 browser.log
-        void LogInit(string text)
-        {
-            try
-            {
-                var dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "com.defilade.modmanager");
-                System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "browser.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [PrereqDialog] {text}\r\n");
-            }
-            catch { /* ignore */ }
-        }
-        var statusText = new TextBlock
-        {
-            Style = Application.Current.Resources["MutedTextStyle"] as Style,
-            Text = "正在打开 Nexus 下载页…",
-            Margin = new Thickness(0, 8, 0, 0),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        var host = new Grid();
-        host.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(web, 0);
-        Grid.SetRow(statusText, 1);
-        host.Children.Add(web);
-        host.Children.Add(statusText);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "半自动更新：DefiladeSE",
-            Content = host,
-            CloseButtonText = "关闭",
-            DefaultButton = ContentDialogButton.None,
-        };
-
-        // WebView2 官方诊断事件：初始化失败时在这里能拿到真实异常
-        // （EnsureCoreWebView2Async 的 Task 可能"成功"却留下 null）。
-        web.CoreWebView2Initialized += (_, args) =>
-        {
-            var msg = args.Exception is null ? "(none)" : args.Exception.ToString();
-            LogInit("CoreWebView2Initialized: exception=" + msg);
-            if (args.Exception is not null)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                    statusText.Text = "内置浏览器初始化失败：" + args.Exception.Message);
-            }
-        };
-
-        // 把下载事件挂到 WebView2 的 CoreWebView2 上：
-        //   DownloadStarting 能拿到 ResultFilePath（下载保存位置）与 DownloadOperation；
-        //   下载完成后在 UI 线程关掉对话框并触发安装（isUpdate:true）。
-        // 注意：DownloadStarting / StateChanged / NavigationCompleted 都可能在工作线程上触发，
-        // 所有 UI 改动都经 DispatcherQueue 回主线程。
-        void OnDownloadStarting(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2DownloadStartingEventArgs args)
-        {
-            var path = args.ResultFilePath;
-            args.Handled = true; // 接管本次下载（不走默认下载 UI），由我们判定何时安装
-            var name = System.IO.Path.GetFileName(path);
-            DispatcherQueue.TryEnqueue(() => statusText.Text = "检测到下载：" + name + "，准备安装…");
-            var op = args.DownloadOperation;
-            if (op is null)
-            {
-                // 极少数情况下没有 DownloadOperation：等文件落盘后直接安装
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(1500);
-                    DispatcherQueue.TryEnqueue(async () =>
-                    {
-                        try { dialog.Hide(); } catch { }
-                        await InstallFromZipAsync(path, isUpdate: true);
-                    });
-                });
-                return;
-            }
-            op.StateChanged += (_, __) =>
-            {
-                var st = op.State;
-                if (st == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Completed)
-                {
-                    // 注意：ResultFilePath 在 DownloadOperation 上；若投影里没有该属性，
-                    // 用 DownloadStarting 捕获的路径（下载期间固定不变）。
-                    var result = path;
-                    try
-                    {
-                        var prop = op.GetType().GetProperty("ResultFilePath");
-                        if (prop?.GetValue(op) is string p && !string.IsNullOrEmpty(p)) result = p;
-                    }
-                    catch { /* 用捕获值兜底 */ }
-                    DispatcherQueue.TryEnqueue(async () =>
-                    {
-                        try { dialog.Hide(); } catch { }
-                        await InstallFromZipAsync(result, isUpdate: true);
-                    });
-                }
-                else if (st == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Interrupted)
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        statusText.Text = "下载被中断（可重新点一次 Manual download，或改用外部浏览器）。";
-                    });
-                }
-            };
-        }
-
-        // 对话框 Opened 后 WebView2 才 GuaranteeCoreWebView2（模板展开）；此时挂事件。
-        // 初始化失败时补丁：不用 bare EnsureCoreWebView2Async()，而是先建/复用带
-        // --no-sandbox 的自定义环境（与 NexusBrowser 一致），否则本机渲染进程起不来。
-        //
-        // 注意：ContentDialog 在 Opened 期间 WebView2 可能还没进入可视树，这时
-        // EnsureCoreWebView2Async 会"成功"但 CoreWebView2 仍是 null（实测 core=null）。
-        // 兜底：等一次 LayoutUpdated 让模板完成加载后再试；若已就绪则直接导航。
-        void Wire(Microsoft.Web.WebView2.Core.CoreWebView2 core)
-        {
-            LogInit("wired, navigating");
-            core.DownloadStarting += OnDownloadStarting;
-            core.NavigationCompleted += (_, e) =>
-            {
-                var ok = e.IsSuccess;
-                var status = e.WebErrorStatus;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    statusText.Text = ok
-                        ? "请在页面里点一次「Manual download」（免费账号即可）。"
-                        : "页面加载失败：" + status;
-                });
-            };
-            core.Navigate(url);
-        }
-
-        async Task InitAsync(bool retryAfterLoaded)
-        {
-            try
-            {
-                var env = await GetOrCreateWebEnvAsync();
-                LogInit($"EnsureCoreWebView2Async(env) begin, retry={retryAfterLoaded}");
-                await web.EnsureCoreWebView2Async(env);
-                var core = web.CoreWebView2;
-                LogInit($"after EnsureCoreWebView2Async(env): core={(core is null ? "null" : "ok")}");
-                if (core is not null)
-                {
-                    Wire(core);
-                    return;
-                }
-                if (!retryAfterLoaded)
-                {
-                    // 还没就绪：等模板真正加载（ContentDialog 展示后）再试一次
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        statusText.Text = "正在准备内置浏览器…";
-                        web.Loaded += (_, _) => _ = InitAsync(retryAfterLoaded: true);
-                    });
-                    return;
-                }
-                DispatcherQueue.TryEnqueue(() => statusText.Text =
-                    "内置浏览器不可用（WebView2 运行时缺失？）");
-            }
-            catch (Exception ex)
-            {
-                LogInit("EnsureCoreWebView2Async failed: " + ex);
-                DispatcherQueue.TryEnqueue(() => statusText.Text = "内置浏览器初始化失败：" + ex.Message);
-            }
-        }
-
-        dialog.Opened += (_, __) => { RunInit(); };
-        void RunInit()
-        {
-            try { _ = InitAsync(retryAfterLoaded: false); } catch { /* InitAsync 内部已兜底 */ }
-        }
-
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex)
-        {
-            LogInit("dialog.ShowAsync failed: " + ex);
-            ShowError("打开内置浏览器失败：" + ex.Message);
-        }
-    }
-
-    private static bool IsGameRunning()
-    {
-        try
-        {
-            return System.Diagnostics.Process.GetProcessesByName("Defilade").Length > 0
-                || System.Diagnostics.Process.GetProcessesByName("Defilade.exe").Length > 0;
-        }
-        catch { return false; }
-    }
+    private static bool IsGameRunning() => GameService.IsGameRunning();
 }
