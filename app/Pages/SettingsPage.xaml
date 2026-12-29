@@ -23,6 +23,13 @@
                         <ComboBox x:Name="BackdropBox" HorizontalAlignment="Left" MinWidth="240"
                                   SelectionChanged="BackdropBox_SelectionChanged" />
                         <TextBlock x:Name="BackdropHintText" Style="{StaticResource MutedTextStyle}" />
+                        <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="主题模式" Style="{StaticResource SectionTitleStyle}" />
+                                <ComboBox x:Name="ThemeBox" HorizontalAlignment="Left" MinWidth="180"
+                                          SelectionChanged="ThemeBox_SelectionChanged" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 
@@ -37,7 +44,7 @@
                             </Border>
                         </StackPanel>
                         <TextBlock Style="{StaticResource MutedTextStyle}"
-                                   Text="在 Nexus 官网生成一个 Personal API Key（免费）。当前版本存储在本地 SQLite 中，后续会迁移到 Windows 凭据管理器。" />
+                                   Text="在 Nexus 官网生成一个 Personal API Key（免费）。使用 Windows DPAPI（当前用户作用域）加密保存在本地数据库中。" />
                         <HyperlinkButton Content="打开 Nexus API Keys 页面（next.nexusmods.com）"
                                          NavigateUri="https://next.nexusmods.com/settings/api-keys" />
                         <Grid ColumnSpacing="8">
@@ -105,13 +112,34 @@
                         </StackPanel>
                         <StackPanel Spacing="6">
                             <TextBlock Text="数据目录（SQLite 数据库与 Nexus 缓存）" Style="{StaticResource MutedTextStyle}" />
-                            <TextBox x:Name="DataDirBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="DataDirBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                                         TextAlignment="Center" VerticalContentAlignment="Center" Grid.Column="0" />
+                                <Button Content="更改…" Grid.Column="1" Click="ChangeDataDir_Click"
+                                        ToolTipService.ToolTip="选择自定义数据目录（存放 SQLite 数据库）" />
+                            </Grid>
                             <TextBlock Text="Nexus 缓存" Style="{StaticResource MutedTextStyle}" Margin="0,4,0,0" />
-                            <TextBox x:Name="CacheDirBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="CacheDirBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                                         TextAlignment="Center" VerticalContentAlignment="Center" Grid.Column="0" />
+                                <Button Content="更改…" Grid.Column="1" Click="ChangeCacheDir_Click"
+                                        ToolTipService.ToolTip="选择自定义 Nexus 缓存目录（立即生效）" />
+                            </Grid>
+                            <TextBlock x:Name="CacheStatsText" Style="{StaticResource MutedTextStyle}" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="打开数据目录" Click="OpenDataDir_Click" />
                             <Button Content="清空 Nexus 缓存" Click="ClearCache_Click" />
+                            <Button Content="恢复默认路径" Click="ResetPaths_Click"
+                                    ToolTipService.ToolTip="将数据目录与缓存目录恢复为默认位置" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

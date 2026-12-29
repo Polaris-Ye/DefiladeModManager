@@ -37,9 +37,9 @@
             <NavigationView.PaneFooter>
                 <StackPanel>
                     <!-- 游戏检测状态：用 NavigationViewItem 展示，和导航项同一套样式，不自绘边框 -->
-                    <NavigationViewItem x:Name="GameStatusItem" IsTabStop="False">
+                    <NavigationViewItem x:Name="GameStatusItem" Tapped="GameStatusItem_Tapped">
                         <NavigationViewItem.Icon>
-                            <FontIcon x:Name="GameStatusIcon" Glyph="&#xE783;" />
+                            <FontIcon x:Name="GameStatusIcon" Glyph="&#xE783;" FontSize="16" />
                         </NavigationViewItem.Icon>
                         <NavigationViewItem.Content>
                             <StackPanel>
@@ -76,8 +76,19 @@
                         </NavigationViewItem.Content>
                     </NavigationViewItem>
 
+                    <!-- 汉化管理：社区汉化补丁（Defilade_zh）检查 / 安装 / 更新 / 卸载。
+                         与上面的前置入口同款：footer 里的入口按钮，IsSelected 恒为 false，不进 NavView.SelectedItem。 -->
+                    <NavigationViewItem x:Name="InstallPatchItem" Tag="patch" IsSelected="False" Tapped="InstallPatchButton_Click">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                        </NavigationViewItem.Icon>
+                        <NavigationViewItem.Content>
+                            <TextBlock x:Name="PatchLabel" Text="汉化管理" VerticalAlignment="Center" />
+                        </NavigationViewItem.Content>
+                    </NavigationViewItem>
+
                     <!-- 版本号：展开与收缩时都水平居中 -->
-                    <TextBlock x:Name="VersionText" Text="v0.2.1" FontSize="11"
+                    <TextBlock x:Name="VersionText" Text="v0.3.0" FontSize="11"
                                HorizontalAlignment="Center" TextAlignment="Center"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="0,4,0,10" />
                 </StackPanel>
@@ -86,31 +97,35 @@
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="NavMods" Content="已安装 Mod" Tag="mods">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE71D;" />
+                        <FontIcon Glyph="&#xE71D;" FontSize="16" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="ModsUpdateBadge" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavNexus" Content="Nexus 浏览" Tag="nexus">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE896;" />
+                        <FontIcon Glyph="&#xE896;" FontSize="16" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavSettings" Content="设置" Tag="settings">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" />
+                        <FontIcon Glyph="&#xE713;" FontSize="16" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <Frame x:Name="ContentFrame" />
+            <Grid>
+                <Frame x:Name="ContentFrame" />
+                <!-- 底部浮层通知条：不占布局高度，覆盖在内容区下方 -->
+                <InfoBar
+                    x:Name="NoticeBar"
+                    IsOpen="False"
+                    IsClosable="True"
+                    Margin="24,0,24,16"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom" />
+            </Grid>
         </NavigationView>
-
-        <!-- 底部浮层通知条：不占布局高度，覆盖在内容区下方 -->
-        <InfoBar
-            x:Name="NoticeBar"
-            IsOpen="False"
-            IsClosable="True"
-            Margin="240,0,20,20"
-            HorizontalAlignment="Stretch"
-            VerticalAlignment="Bottom" />
     </Grid>
 </Window>

@@ -35,12 +35,12 @@ public sealed class NexusClient
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/0.2 (+https://defilade)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("DefiladeModManager/0.3");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
     }
 
-    private readonly string _cacheDir;
+    private string _cacheDir;
     private readonly string _domain;
     private readonly TimeSpan _listTtl = TimeSpan.FromMinutes(10);
     private readonly TimeSpan _detailTtl = TimeSpan.FromHours(1);
@@ -58,6 +58,13 @@ public sealed class NexusClient
     {
         _cacheDir = cacheDir;
         _domain = domain;
+        try { Directory.CreateDirectory(cacheDir); } catch { /* ignore */ }
+    }
+
+    /// <summary>切换磁盘缓存目录（立即生效）。</summary>
+    public void SetCacheDir(string cacheDir)
+    {
+        _cacheDir = cacheDir;
         try { Directory.CreateDirectory(cacheDir); } catch { /* ignore */ }
     }
 
@@ -419,6 +426,16 @@ public sealed class NexusClient
             foreach (var f in arr.EnumerateArray())
             {
                 static string Str(JsonElement e, string p) => e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                static string StrOrJoin(JsonElement e, string p)
+                {
+                    if (!e.TryGetProperty(p, out var v)) return "";
+                    if (v.ValueKind == JsonValueKind.String) return v.GetString() ?? "";
+                    if (v.ValueKind == JsonValueKind.Array)
+                        return string.Join("\n", v.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String)
+                            .Select(x => x.GetString() ?? ""));
+                    return "";
+                }
                 static long Num(JsonElement e, string p)
                 {
                     if (!e.TryGetProperty(p, out var v)) return 0;
@@ -443,6 +460,7 @@ public sealed class NexusClient
                     Size = sizeBytes,
                     UploadedTimestamp = Num(f, "date"),
                     Description = Str(f, "description"),
+                    ChangelogHtml = StrOrJoin(f, "changelogText"),
                 });
             }
         }

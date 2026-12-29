@@ -1,4 +1,5 @@
 using DefiladeModManager.Services;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -13,12 +14,16 @@ public sealed partial class PrereqPage : Page
     private readonly AppState _state;
     private PrereqService.PrereqState? _st;
     private PrereqService.RemoteRelease? _remote;
+    private DispatcherQueueTimer? _infoTimer;
 
     public PrereqPage(MainWindow host, AppState state)
     {
         _host = host;
         _state = state;
         InitializeComponent();
+        _infoTimer = DispatcherQueue.CreateTimer();
+        _infoTimer.IsRepeating = false;
+        _infoTimer.Tick += (_, _) => PageInfoBar.IsOpen = false;
         Loaded += (_, _) => _ = ReloadAsync();
     }
 
@@ -133,6 +138,7 @@ public sealed partial class PrereqPage : Page
         // 提醒条
         if (!hasGame)
         {
+            _infoTimer?.Stop();
             PageInfoBar.Severity = InfoBarSeverity.Warning;
             PageInfoBar.Title = "尚未检测到 Defilade，请先到「已安装 Mod」页检测游戏";
             PageInfoBar.IsOpen = true;
@@ -144,6 +150,7 @@ public sealed partial class PrereqPage : Page
         }
         else if (st.Installed && st.MissingBackup)
         {
+            _infoTimer?.Stop();
             PageInfoBar.Severity = InfoBarSeverity.Informational;
             PageInfoBar.Title = "缺少原版引导 DLL 备份（libsentry_orig.dll）";
             PageInfoBar.Message = "卸载时无法还原原版 Sentry 崩溃报告；可在 Steam 中验证文件完整性恢复。";
@@ -157,6 +164,7 @@ public sealed partial class PrereqPage : Page
 
     private void ShowError(string msg)
     {
+        _infoTimer?.Stop();
         PageInfoBar.Severity = InfoBarSeverity.Error;
         PageInfoBar.Title = msg;
         PageInfoBar.Message = "";
@@ -169,6 +177,12 @@ public sealed partial class PrereqPage : Page
         PageInfoBar.Title = title;
         PageInfoBar.Message = message;
         PageInfoBar.IsOpen = true;
+        if (_infoTimer is not null)
+        {
+            _infoTimer.Stop();
+            _infoTimer.Interval = TimeSpan.FromSeconds(6);
+            _infoTimer.Start();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -354,6 +368,11 @@ public sealed partial class PrereqPage : Page
 
     private async Task InstallFromZipAsync(string path, bool isUpdate)
     {
+        if (IsGameRunning())
+        {
+            ShowError("游戏正在运行：请先关闭 Defilade 再操作前置运行时。");
+            return;
+        }
         InstallButton.IsEnabled = false;
         InstallButtonText.Text = isUpdate ? "更新中…" : "安装中…";
         try
@@ -391,6 +410,11 @@ public sealed partial class PrereqPage : Page
     {
         var st = _st;
         if (st is null || !st.Installed) return;
+        if (IsGameRunning())
+        {
+            ShowError("游戏正在运行：请先关闭 Defilade 再卸载前置运行时。");
+            return;
+        }
 
         var hasBackup = !st.MissingBackup;
         var dialog = new ContentDialog
@@ -455,6 +479,13 @@ public sealed partial class PrereqPage : Page
         await ShowBrowserDialogAsync();
     }
 
+    /// <summary>
+    /// 复用 NexusBrowser 的共享 WebView2 环境：
+    ///   %LOCALAPPDATA%\com.defilade.modmanager\webview2 + --no-sandbox。
+    /// </summary>
+    private static Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> GetOrCreateWebEnvAsync() =>
+        Controls.NexusBrowser.GetSharedEnvironmentAsync();
+
     private async Task ShowBrowserDialogAsync()
     {
         var url = PrereqService.NexusUrl + "?tab=files";
@@ -465,6 +496,20 @@ public sealed partial class PrereqPage : Page
             MinHeight = 460,
             MinWidth = 640,
         };
+        // 失败的真正原因（可能发生在对话框已关闭、DispatcherQueue 已销毁时）写入 browser.log
+        void LogInit(string text)
+        {
+            try
+            {
+                var dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "com.defilade.modmanager");
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "browser.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [PrereqDialog] {text}\r\n");
+            }
+            catch { /* ignore */ }
+        }
         var statusText = new TextBlock
         {
             Style = Application.Current.Resources["MutedTextStyle"] as Style,
@@ -487,6 +532,19 @@ public sealed partial class PrereqPage : Page
             Content = host,
             CloseButtonText = "关闭",
             DefaultButton = ContentDialogButton.None,
+        };
+
+        // WebView2 官方诊断事件：初始化失败时在这里能拿到真实异常
+        // （EnsureCoreWebView2Async 的 Task 可能"成功"却留下 null）。
+        web.CoreWebView2Initialized += (_, args) =>
+        {
+            var msg = args.Exception is null ? "(none)" : args.Exception.ToString();
+            LogInit("CoreWebView2Initialized: exception=" + msg);
+            if (args.Exception is not null)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                    statusText.Text = "内置浏览器初始化失败：" + args.Exception.Message);
+            }
         };
 
         // 把下载事件挂到 WebView2 的 CoreWebView2 上：
@@ -545,32 +603,89 @@ public sealed partial class PrereqPage : Page
             };
         }
 
-        // 对话框 Opened 后 WebView2 才 GuaranteeCoreWebView2（模板展开）；此时挂事件
-        dialog.Opened += async (_, __) =>
+        // 对话框 Opened 后 WebView2 才 GuaranteeCoreWebView2（模板展开）；此时挂事件。
+        // 初始化失败时补丁：不用 bare EnsureCoreWebView2Async()，而是先建/复用带
+        // --no-sandbox 的自定义环境（与 NexusBrowser 一致），否则本机渲染进程起不来。
+        //
+        // 注意：ContentDialog 在 Opened 期间 WebView2 可能还没进入可视树，这时
+        // EnsureCoreWebView2Async 会"成功"但 CoreWebView2 仍是 null（实测 core=null）。
+        // 兜底：等一次 LayoutUpdated 让模板完成加载后再试；若已就绪则直接导航。
+        void Wire(Microsoft.Web.WebView2.Core.CoreWebView2 core)
+        {
+            LogInit("wired, navigating");
+            core.DownloadStarting += OnDownloadStarting;
+            core.NavigationCompleted += (_, e) =>
+            {
+                var ok = e.IsSuccess;
+                var status = e.WebErrorStatus;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    statusText.Text = ok
+                        ? "请在页面里点一次「Manual download」（免费账号即可）。"
+                        : "页面加载失败：" + status;
+                });
+            };
+            core.Navigate(url);
+        }
+
+        async Task InitAsync(bool retryAfterLoaded)
         {
             try
             {
-                await web.EnsureCoreWebView2Async();
-                web.CoreWebView2.DownloadStarting += OnDownloadStarting;
-                web.CoreWebView2.NavigationCompleted += (_, e) =>
+                var env = await GetOrCreateWebEnvAsync();
+                LogInit($"EnsureCoreWebView2Async(env) begin, retry={retryAfterLoaded}");
+                await web.EnsureCoreWebView2Async(env);
+                var core = web.CoreWebView2;
+                LogInit($"after EnsureCoreWebView2Async(env): core={(core is null ? "null" : "ok")}");
+                if (core is not null)
                 {
-                    var ok = e.IsSuccess;
-                    var status = e.WebErrorStatus;
+                    Wire(core);
+                    return;
+                }
+                if (!retryAfterLoaded)
+                {
+                    // 还没就绪：等模板真正加载（ContentDialog 展示后）再试一次
                     DispatcherQueue.TryEnqueue(() =>
                     {
-                        statusText.Text = ok
-                            ? "请在页面里点一次「Manual download」（免费账号即可）。"
-                            : "页面加载失败：" + status;
+                        statusText.Text = "正在准备内置浏览器…";
+                        web.Loaded += (_, _) => _ = InitAsync(retryAfterLoaded: true);
                     });
-                };
-                web.CoreWebView2.Navigate(url);
+                    return;
+                }
+                DispatcherQueue.TryEnqueue(() => statusText.Text =
+                    "内置浏览器不可用（WebView2 运行时缺失？）");
             }
             catch (Exception ex)
             {
+                LogInit("EnsureCoreWebView2Async failed: " + ex);
                 DispatcherQueue.TryEnqueue(() => statusText.Text = "内置浏览器初始化失败：" + ex.Message);
             }
-        };
+        }
 
-        await dialog.ShowAsync();
+        dialog.Opened += (_, __) => { RunInit(); };
+        void RunInit()
+        {
+            try { _ = InitAsync(retryAfterLoaded: false); } catch { /* InitAsync 内部已兜底 */ }
+        }
+
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            LogInit("dialog.ShowAsync failed: " + ex);
+            ShowError("打开内置浏览器失败：" + ex.Message);
+        }
+    }
+
+    private static bool IsGameRunning()
+    {
+        try
+        {
+            return System.Diagnostics.Process.GetProcessesByName("Defilade").Length > 0
+                || System.Diagnostics.Process.GetProcessesByName("Defilade.exe").Length > 0;
+        }
+        catch { return false; }
     }
 }

@@ -26,16 +26,20 @@ public sealed partial class SettingsPage : Page
         TrBadgeText.Text = TranslateService.Configured ? "已配置" : "未配置";
         TrBaseUrlBox.Text = _state.GetUserSetting(TranslateService.KeyBaseUrl) ?? TranslateService.DefaultBaseUrl;
         TrModelBox.Text = _state.GetUserSetting(TranslateService.KeyModel) ?? TranslateService.DefaultModel;
-        if (string.IsNullOrEmpty(TrKeyBox.Password))
-            TrKeyBox.Password = _state.GetUserSetting(TranslateService.KeyApiKey) ?? "";
+        TrKeyBox.Password = "";
+        TrKeyBox.PlaceholderText = TranslateService.Configured
+            ? "已配置（留空保持不变，输入新值可覆盖）"
+            : "sk-…";
         RestoreBackdropBox();
+        RestoreThemeBox();
         DataDirBox.Text = _state.DataDir;
         CacheDirBox.Text = _state.NexusCacheDir;
+        RefreshCacheStats();
         AboutText.Text =
             $"Defilade Mod Manager · v{_state.AppVersion}\n" +
             "WinUI 3 · .NET 8 · Windows App SDK 1.8 · 系统背景材质\n" +
             $"数据目录：{_state.DbPath}（SQLite）\n" +
-            $"当前用户：{Environment.UserName} · {Environment.OSVersion.VersionString}";
+            $"系统：{Environment.OSVersion.VersionString}";
     }
 
     private void SaveKey_Click(object sender, RoutedEventArgs e)
@@ -73,7 +77,7 @@ public sealed partial class SettingsPage : Page
             var baseUrl = TrBaseUrlBox.Text?.Trim() ?? "";
             var key = TrKeyBox.Password?.Trim() ?? "";
             var model = TrModelBox.Text?.Trim() ?? "";
-            if (string.IsNullOrWhiteSpace(key))
+            if (string.IsNullOrWhiteSpace(key) && !TranslateService.Configured)
             {
                 TrResultBar.Severity = InfoBarSeverity.Warning;
                 TrResultBar.Title = "请输入翻译接口的 API Key";
@@ -144,6 +148,62 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private async void ChangeDataDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add("*");
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_host);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            var (_, msg) = _state.SetCustomDataDir(folder.Path);
+            Refresh();
+            _host.ShowNotice(msg);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowNotice("更改数据目录失败：" + ex.Message, true);
+        }
+    }
+
+    private async void ChangeCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add("*");
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_host);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            _state.SetCustomCacheDir(folder.Path);
+            Refresh();
+            _host.ShowNotice("已更改 Nexus 缓存目录（立即生效）");
+        }
+        catch (Exception ex)
+        {
+            _host.ShowNotice("更改缓存目录失败：" + ex.Message, true);
+        }
+    }
+
+    private void ResetPaths_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var msg = _state.ResetPathsToDefault();
+            Refresh();
+            _host.ShowNotice(msg);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowNotice("恢复默认路径失败：" + ex.Message, true);
+        }
+    }
+
     private void ClearCache_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -151,11 +211,12 @@ public sealed partial class SettingsPage : Page
             var n = 0;
             if (Directory.Exists(_state.NexusCacheDir))
             {
-                foreach (var f in Directory.EnumerateFiles(_state.NexusCacheDir))
+                foreach (var f in Directory.EnumerateFiles(_state.NexusCacheDir, "*", SearchOption.AllDirectories))
                 {
                     try { File.Delete(f); n++; } catch { /* ignore */ }
                 }
             }
+            RefreshCacheStats();
             _host.ShowNotice($"已清空 Nexus 缓存（{n} 个文件）");
         }
         catch (Exception ex)
@@ -164,11 +225,61 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void RefreshCacheStats()
+    {
+        try
+        {
+            if (!Directory.Exists(_state.NexusCacheDir))
+            {
+                CacheStatsText.Text = "当前缓存：0 个文件（0 B）";
+                return;
+            }
+            int count = 0;
+            long bytes = 0;
+            foreach (var fi in Directory.EnumerateFiles(_state.NexusCacheDir, "*", SearchOption.AllDirectories))
+            {
+                count++;
+                try { bytes += new FileInfo(fi).Length; } catch { /* ignore */ }
+            }
+            CacheStatsText.Text = $"当前缓存：{count} 个文件（{Models.TextUtil.FmtBytes(bytes)}）";
+        }
+        catch
+        {
+            CacheStatsText.Text = "";
+        }
+    }
+
     // -----------------------------------------------------------------------
-    // 外观：窗口背景材质
+    // 外观：窗口背景材质与主题模式
     // -----------------------------------------------------------------------
 
     private bool _backdropUiReady;
+    private bool _themeUiReady;
+
+    private void RestoreThemeBox()
+    {
+        _themeUiReady = false;
+        ThemeBox.Items.Clear();
+        var current = _host.ThemeKey;
+        foreach (var (key, label) in MainWindow.ThemeOptions)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = key };
+            ThemeBox.Items.Add(item);
+            if (key == current) ThemeBox.SelectedItem = item;
+        }
+        if (ThemeBox.SelectedItem is null && ThemeBox.Items.Count > 0)
+            ThemeBox.SelectedIndex = 0;
+        _themeUiReady = true;
+    }
+
+    private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_themeUiReady) return;
+        if (ThemeBox.SelectedItem is not ComboBoxItem item) return;
+        var key = item.Tag as string ?? "system";
+        _host.SetTheme(key);
+        _host.ShowNotice("已切换主题：" + item.Content);
+    }
 
     private void RestoreBackdropBox()
     {

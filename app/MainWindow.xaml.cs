@@ -3,6 +3,7 @@ using DefiladeModManager.Pages;
 using DefiladeModManager.Services;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -50,14 +51,17 @@ public sealed partial class MainWindow : Window
     private NexusPage? _nexusPage;
     private SettingsPage? _settingsPage;
     private PrereqPage? _prereqPage;
+    private PatchPage? _patchPage;
     private bool _navReady;
     private bool _windowConfigured;
+    private IntPtr _hwnd;
 
     // 供各页面回调的通知
     /// <summary>最近一条通知（各页面切换后重放一次，避免通知只留在已被卸载的页面上）。</summary>
     private string? _lastNoticeMessage;
     private bool _lastNoticeIsError;
     private DateTime _lastNoticeAt;
+    private DispatcherQueueTimer? _noticeTimer;
 
     public void ShowNotice(string message, bool isError = false)
     {
@@ -68,6 +72,15 @@ public sealed partial class MainWindow : Window
         NoticeBar.Title = isError ? "出错了" : "完成";
         NoticeBar.Message = message;
         NoticeBar.IsOpen = true;
+        ScheduleNoticeClose(isError);
+    }
+
+    private void ScheduleNoticeClose(bool isError)
+    {
+        if (_noticeTimer is null) return;
+        _noticeTimer.Stop();
+        _noticeTimer.Interval = TimeSpan.FromSeconds(isError ? 12 : 5);
+        _noticeTimer.Start();
     }
 
     /// <summary>切页后重放最近 8 秒内的通知（跨页面操作的结果不应被淹没）。</summary>
@@ -79,6 +92,7 @@ public sealed partial class MainWindow : Window
         NoticeBar.Title = _lastNoticeIsError ? "出错了" : "完成";
         NoticeBar.Message = _lastNoticeMessage;
         NoticeBar.IsOpen = true;
+        ScheduleNoticeClose(_lastNoticeIsError);
     }
 
     /// <summary>
@@ -87,6 +101,67 @@ public sealed partial class MainWindow : Window
     public void RefreshModsAfterInstall()
     {
         if (_modsPage is not null) _ = _modsPage.ReloadAsync();
+        if (_nexusPage is not null) _nexusPage.RefreshInstalledBadges();
+    }
+
+    /// <summary>从其他页直达 Nexus 内置浏览器打开指定 Mod 页面。</summary>
+    public void OpenNexusModInBrowser(long modId, string? tab = null)
+    {
+        NavigateTo("nexus");
+        _nexusPage?.OpenMod(modId, tab);
+    }
+
+    /// <summary>跳转到 Nexus 浏览页并按指定关键词搜索。</summary>
+    public void OpenNexusSearch(string query)
+    {
+        NavigateTo("nexus");
+        _nexusPage?.SearchFor(query);
+    }
+
+    /// <summary>更新侧栏「已安装 Mod」导航项的更新角标。</summary>
+    public void UpdateModsBadge(int updatableCount)
+    {
+        try
+        {
+            ModsUpdateBadge.Value = updatableCount;
+            ModsUpdateBadge.Visibility = updatableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch { /* ignore */ }
+    }
+
+    /// <summary>后台检测汉化补丁状态并同步侧栏入口的提示与文案。</summary>
+    public void RefreshPatchStatus()
+    {
+        var gameDir = _state.GameDir;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var st = LocalizationPatchService.Check(gameDir);
+                DispatcherQueue.TryEnqueue(() => ApplyPatchStatus(st));
+            }
+            catch { /* 保持现状 */ }
+        });
+    }
+
+    private void ApplyPatchStatus(LocalizationPatchService.PatchState st)
+    {
+        try
+        {
+            if (st.Installed)
+            {
+                var lang = st.Lang switch { "zh_TW" => "繁体中文", "zh_CN" => "简体中文", "en" => "已停用", _ => "自动" };
+                var verText = string.IsNullOrEmpty(st.Version) ? "已安装" : $"已安装 v{st.Version}";
+                PatchLabel.Text = "汉化管理";
+                ToolTipService.SetToolTip(InstallPatchItem, $"Defilade_zh 汉化：{verText}（{lang}）");
+            }
+            else
+            {
+                PatchLabel.Text = "汉化管理";
+                ToolTipService.SetToolTip(InstallPatchItem, "Defilade_zh 汉化：未安装");
+            }
+        }
+        catch { /* ignore */ }
     }
 
     public void UpdateGameStatus(DetectedGame? game)
@@ -190,9 +265,63 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // -----------------------------------------------------------------------
+    // 主题模式（跟随系统 / 浅色 / 深色）
+    // -----------------------------------------------------------------------
+
+    public static readonly (string Key, string Label)[] ThemeOptions =
+    {
+        ("system", "跟随系统"),
+        ("light", "浅色"),
+        ("dark", "深色"),
+    };
+
+    private string _themeKey = "system";
+    public string ThemeKey => _themeKey;
+
+    private string LoadThemeSetting()
+    {
+        try
+        {
+            var v = _state.Store.GetSetting("ui_theme");
+            if (!string.IsNullOrEmpty(v) && ThemeOptions.Any(o => o.Key == v))
+                _themeKey = v;
+        }
+        catch { /* ignore */ }
+        return _themeKey;
+    }
+
+    public void ApplyTheme(string key)
+    {
+        _themeKey = key;
+        bool isDark = key switch
+        {
+            "dark" => true,
+            "light" => false,
+            _ => !IsSystemLightTheme(),
+        };
+        try
+        {
+            if (RootGrid is not null)
+                RootGrid.RequestedTheme = isDark ? ElementTheme.Dark : ElementTheme.Light;
+            if (_hwnd != IntPtr.Zero)
+                ApplyImmersiveDarkMode(_hwnd, isDark);
+        }
+        catch { /* ignore */ }
+    }
+
+    public void SetTheme(string key)
+    {
+        try { _state.Store.SetSetting("ui_theme", key); } catch { /* ignore */ }
+        ApplyTheme(key);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        _noticeTimer = DispatcherQueue.CreateTimer();
+        _noticeTimer.IsRepeating = false;
+        _noticeTimer.Tick += (_, _) => NoticeBar.IsOpen = false;
         Title = "Defilade Mod Manager";
         _state = AppState.Instance;
 
@@ -200,6 +329,8 @@ public sealed partial class MainWindow : Window
         // 再不行才用系统主题纯色（docs/UI_CHARTER.md §2、§7）。
         // 没有 SystemBackdrop 时窗口底是 #000 纯黑，NavigationView 侧栏的透明 pane 就会透出死黑。
         ApplyBackdrop(LoadBackdropSetting());
+        LoadThemeSetting();
+        ApplyTheme(_themeKey);
 
         Activated += MainWindow_Activated;
     }
@@ -281,15 +412,12 @@ public sealed partial class MainWindow : Window
         try
         {
             var hwnd = WindowNative.GetWindowHandle(this);
+            _hwnd = hwnd;
             var appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd));
             appWindow.Title = "Defilade Mod Manager";
 
-            // 标题栏跟随系统主题：系统深色时让 DWM 用深色标题栏，避免顶部出现白色横条。
-            var light = IsSystemLightTheme();
-            ApplyImmersiveDarkMode(hwnd, !light);
-            // 内容区也同步一次（App.RequestedTheme 已在 App 构造里设过，这里兜底）
-            if (Content is FrameworkElement root)
-                root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+            // 标题栏与内容区主题同步
+            ApplyTheme(_themeKey);
 
             // 图标（exe 同目录的 app.ico，可选）
             var ico = System.IO.Path.Combine(AppContext.BaseDirectory, "app.ico");
@@ -352,43 +480,77 @@ public sealed partial class MainWindow : Window
         return (1280, 860, 0, 0);
     }
 
-    private void RootGrid_Loaded(object sender, RoutedEventArgs e)
+    private async void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         VersionText.Text = "v" + _state.AppVersion;
 
-        // 先把「游戏 + 前置」状态一次性算好：AppState 构造时已从 DB 恢复上次的游戏目录，
-        // 直接用它判断，不要先 UpdateGameStatus(null) 再把状态刷成「未检测到游戏」。
-        DetectedGame? initialGame = null;
-        try
-        {
-            initialGame = _state.DetectGame();
-        }
-        catch (Exception ex)
-        {
-            ShowNotice("初始化失败：" + ex.Message, true);
-        }
-
-        // 用检测结果（或恢复的目录）设置游戏状态与前置圆点
-        if (initialGame is not null) UpdateGameStatus(initialGame);
-        else if (TryBuildDetectedFromKnownDir() is { } known) UpdateGameStatus(known);
+        // 先使用数据库/内存中已恢复的已知目录秒开首屏，不在 UI 线程阻塞扫盘。
+        var known = TryBuildDetectedFromKnownDir();
+        if (known is not null) UpdateGameStatus(known);
         else UpdateGameStatus(null);
-
-        RefreshPrereqStatus();
-        _ = RefreshPrereqRemoteAsync();
 
         if (!_navReady)
         {
             _navReady = true;
             NavView.SelectedItem = NavMods;
             Navigate("mods");
-            if (_modsPage is not null) _ = _modsPage.ReloadAsync();
+            if (_modsPage is not null) _ = _modsPage.ReloadAsync(detectGame: false);
         }
 
-        if (initialGame is not null)
+        // 后台统一扫盘检测一次，再刷新状态、Mod 列表与远程前置版本。
+        DetectedGame? detected = null;
+        try
         {
-            try { _state.ScanMods(); } catch { /* 扫描失败不阻断启动 */ }
-            if (_modsPage is not null) _ = _modsPage.ReloadAsync();
+            detected = await Task.Run(() =>
+            {
+                var g = _state.DetectGame();
+                if (g is not null)
+                {
+                    try { _state.ScanMods(); } catch { /* 扫描失败不阻断检测 */ }
+                }
+                return g;
+            });
         }
+        catch (Exception ex)
+        {
+            ShowNotice("初始化失败：" + ex.Message, true);
+        }
+
+        if (detected is not null)
+        {
+            UpdateGameStatus(detected);
+        }
+        else if (TryBuildDetectedFromKnownDir() is { } fallback)
+        {
+            UpdateGameStatus(fallback);
+        }
+        else
+        {
+            UpdateGameStatus(null);
+        }
+
+        RefreshPrereqStatus();
+        RefreshPatchStatus();
+        _ = RefreshPrereqRemoteAsync();
+
+        if (_modsPage is not null) _ = _modsPage.ReloadAsync(detectGame: false);
+        if (_state.NexusConfigured) _ = AutoCheckModsUpdatesAsync();
+    }
+
+    private async Task AutoCheckModsUpdatesAsync()
+    {
+        try
+        {
+            var (newlyLinked, _, updatableCount) = await _state.CheckModsUpdatesAsync();
+            UpdateModsBadge(updatableCount);
+            if (_modsPage is not null) _ = _modsPage.ReloadAsync(detectGame: false);
+            if (_nexusPage is not null) _nexusPage.RefreshInstalledBadges();
+            if (updatableCount > 0)
+                ShowNotice($"发现 {updatableCount} 个 Mod 有新版本可更新");
+            else if (newlyLinked > 0)
+                ShowNotice($"已自动关联 {newlyLinked} 个本地 Mod 到 Nexus");
+        }
+        catch { /* 静默忽略网络/未配置 Key */ }
     }
 
     /// <summary>游戏检测失败（如 exe 被改名）时，用 DB/内存里已知的目录构造一个展示用的检测结果，避免误报「未检测到游戏」。</summary>
@@ -419,6 +581,45 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void GameStatusItem_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        var dir = _state.GameDir;
+        if (!string.IsNullOrWhiteSpace(dir) && System.IO.Directory.Exists(dir))
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = dir, UseShellExecute = true }); }
+            catch (Exception ex) { ShowNotice("打开游戏目录失败：" + ex.Message, true); }
+        }
+        else
+        {
+            NavigateTo("mods");
+            ShowNotice("请先点击「检测游戏」或在下方指定游戏根目录", true);
+        }
+        e.Handled = true;
+    }
+
+    // ---- 汉化管理（Defilade_zh）：左下角入口 → 进入独立汉化页面 ----
+
+    private void InstallPatchButton_Click(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        OpenPatchPage();
+        e.Handled = true;
+    }
+
+    private void OpenPatchPage()
+    {
+        if (!ReferenceEquals(NavView.SelectedItem, null))
+        {
+            NavView.SelectedItem = null;
+        }
+        if (ContentFrame.Content is not PatchPage)
+        {
+            _patchPage ??= new PatchPage(this, _state);
+            ContentFrame.Content = _patchPage;
+        }
+        _ = _patchPage!.ReloadAsync();
+        ReplayNotice();
+    }
+
     private void OpenPrereqPage()
     {
         // 关键：不要再写 NavView.SelectedItem = InstallPrereqItem —— 那会抛 ArgumentOutOfRangeException 并闪退。
@@ -441,7 +642,7 @@ public sealed partial class MainWindow : Window
     {
         // 只有正式的导航项（MenuItems / FooterMenuItems）能作为 SelectedItem；
         // 这时 args.SelectedItem 必是其中之一。footer 入口项（prereq）不经这里。
-        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag && tag != "prereq")
+        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag && tag != "prereq" && tag != "patch")
         {
             Navigate(tag);
         }
@@ -452,6 +653,11 @@ public sealed partial class MainWindow : Window
         if (tag == "prereq")
         {
             OpenPrereqPage();
+            return;
+        }
+        if (tag == "patch")
+        {
+            OpenPatchPage();
             return;
         }
         foreach (var obj in NavView.MenuItems)

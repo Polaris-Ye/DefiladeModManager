@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish WinUI 3 app (win-x64)
+        run: dotnet publish app/DefiladeModManager.csproj -c Release -r win-x64 -p:Platform=x64 -p:RestorePackagesPath="" -o publish/DefiladeModManager
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "main") { $tag = "v0.3.0" }
+          $zipName = "DefiladeModManager-$tag-win-x64.zip"
+          Compress-Archive -Path publish/DefiladeModManager/* -DestinationPath "publish/$zipName" -Force
+          echo "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Defilade Mod Manager ${{ github.ref_name }}
+          generate_release_notes: true
+          files: publish/${{ env.ZIP_NAME }}
+          draft: false
+          prerelease: false

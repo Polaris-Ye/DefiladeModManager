@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -68,8 +70,13 @@ public sealed class GameRow
     public string NexusDomain { get; set; } = "defilade";
 }
 
-public sealed class ModRow
+public sealed class ModRow : INotifyPropertyChanged
 {
+    private bool _enabled = true;
+    private string? _latestVersion;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public string Id { get; set; } = "";
     public string DirName { get; set; } = "";
     public string Name { get; set; } = "";
@@ -80,19 +87,58 @@ public sealed class ModRow
     public string Source { get; set; } = "local";
     public long? NexusModId { get; set; }
     public long? NexusFileId { get; set; }
-    public string? LatestVersion { get; set; }
-    public bool Enabled { get; set; } = true;
+    public string? LatestVersion
+    {
+        get => _latestVersion;
+        set
+        {
+            if (_latestVersion == value) return;
+            _latestVersion = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasUpdate));
+            OnPropertyChanged(nameof(LatestVersionText));
+        }
+    }
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value) return;
+            _enabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ToggleLabel));
+            OnPropertyChanged(nameof(RowOpacity));
+        }
+    }
     public long ImportedAt { get; set; }
     public string MetaJson { get; set; } = "{}";
 
     // ---- 仅供界面展示的派生属性（不参与 JSON/存储） ----
-    [JsonIgnore] public bool HasUpdate => !string.IsNullOrEmpty(LatestVersion) && LatestVersion != Version;
+    [JsonIgnore] public bool HasUpdate => Services.PrereqService.IsNewer(LatestVersion, Version);
     [JsonIgnore] public string LatestVersionText => "发现新版本 " + LatestVersion;
-    [JsonIgnore] public string VersionText => string.IsNullOrEmpty(Version) ? "" : "v" + Version;
+    [JsonIgnore] public string VersionText => string.IsNullOrEmpty(Version) ? "" : "v" + Version.TrimStart('v', 'V');
+    [JsonIgnore] public bool HasNexusId => NexusModId is > 0;
+    [JsonIgnore] public double RowOpacity => Enabled ? 1.0 : 0.58;
     [JsonIgnore] public string Subtitle =>
         DirName + (string.IsNullOrEmpty(Author) ? "" : " · " + Author) +
         (Source == "nexus" ? $" · Nexus #{NexusModId?.ToString() ?? "?"}" : " · 本地");
     [JsonIgnore] public string ToggleLabel => Enabled ? "停用" : "启用";
+    [JsonIgnore] public string? Description
+    {
+        get
+        {
+            try
+            {
+                var meta = Json.Deserialize<ModJson>(MetaJson);
+                return string.IsNullOrWhiteSpace(meta?.Description) ? null : meta!.Description!.Trim();
+            }
+            catch { return null; }
+        }
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +183,7 @@ public sealed class NexusModListItem
     public long UpdatedTimestamp { get; set; }
     public string? PictureUrl { get; set; }
 
-    [JsonIgnore] public string MetaText => $"{Author} · v{(string.IsNullOrEmpty(Version) ? "—" : Version)} · {(string.IsNullOrEmpty(Category) ? "—" : Category)}";
+    [JsonIgnore] public string MetaText => $"{Author} · v{(string.IsNullOrEmpty(Version) ? "—" : Version.TrimStart('v', 'V'))} · {(string.IsNullOrEmpty(Category) ? "—" : Category)}";
     [JsonIgnore] public string SummaryText => TextUtil.StripHtml(Summary);
     [JsonIgnore] public string BadgeId => "#" + ModId;
     [JsonIgnore] public string DownloadsText => Downloads.ToString("N0") + " 下载";
@@ -189,7 +235,7 @@ public sealed class NexusFile
         !string.IsNullOrEmpty(CategoryName) ? CategoryName :
         CategoryId == 3 ? "OPT" : CategoryId == 4 ? "OLD" : CategoryId == 2 ? "MISC" : "FILE";
     [JsonIgnore] public string SizeText => TextUtil.FmtBytes(SizeKBOrBytes());
-    [JsonIgnore] public string VersionText => "v" + (string.IsNullOrEmpty(Version) ? "—" : Version);
+    [JsonIgnore] public string VersionText => "v" + (string.IsNullOrEmpty(Version) ? "—" : Version.TrimStart('v', 'V'));
 
     private long SizeKBOrBytes() => Size > 0 ? Size : SizeKb * 1024;
 }

@@ -2,6 +2,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DefiladeModManager.Models;
 
 namespace DefiladeModManager.Services;
@@ -109,6 +110,35 @@ public static class GameService
     public static bool IsInstallDir(string dir) =>
         File.Exists(Path.Combine(dir, GameExe));
 
+    /// <summary>检查 Defilade 游戏进程是否正在运行。</summary>
+    public static bool IsGameRunning()
+    {
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("Defilade");
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
+        catch { return false; }
+    }
+
+    /// <summary>启动 Defilade 游戏。</summary>
+    public static void LaunchGame(string gameDir)
+    {
+        var dir = NormalizeDir(gameDir);
+        var exe = Path.Combine(dir, GameExe);
+        if (!File.Exists(exe))
+            throw new FileNotFoundException("未找到 Defilade.exe，请重新检测游戏目录", exe);
+        if (IsGameRunning())
+            throw new InvalidOperationException("Defilade 已经在运行中");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = exe,
+            WorkingDirectory = dir,
+            UseShellExecute = true,
+        });
+    }
+
     /// <summary>在候选目录中查找游戏；找不到返回 null。</summary>
     public static DetectedGame? Detect(string? extra = null)
     {
@@ -157,26 +187,176 @@ public static class GameService
         foreach (var dir in Directory.EnumerateDirectories(modsRoot))
         {
             var name = Path.GetFileName(dir);
-            if (string.IsNullOrEmpty(name) || name.StartsWith('.')) continue;
+            if (IsIgnoredModsEntryName(name)) continue;
             var mj = Path.Combine(dir, "mod.json");
             ModJson meta = new();
             bool has = File.Exists(mj);
             if (has)
             {
+                meta = TryReadModJson(mj) ?? new ModJson();
+            }
+            else
+            {
+                // 兼容曾被解压成双层目录（mods/<zip>/<real_mod>/mod.json）的已有结构
                 try
                 {
-                    var raw = File.ReadAllText(mj, Encoding.UTF8);
-                    meta = Json.Deserialize<ModJson>(raw) ?? new ModJson();
+                    var subDirs = Directory.EnumerateDirectories(dir)
+                        .Where(d => !IsIgnoredModsEntryName(Path.GetFileName(d)))
+                        .ToList();
+                    if (subDirs.Count == 1)
+                    {
+                        var nested = Path.Combine(subDirs[0], "mod.json");
+                        if (File.Exists(nested))
+                        {
+                            meta = TryReadModJson(nested) ?? new ModJson();
+                            has = true;
+                        }
+                    }
                 }
-                catch
-                {
-                    meta = new ModJson();
-                }
+                catch { /* ignore */ }
             }
             list.Add(new ScannedMod { DirName = name, Path = dir, HasModJson = has, Meta = meta });
         }
         list.Sort((a, b) => string.Compare(a.DirName, b.DirName, StringComparison.OrdinalIgnoreCase));
         return list;
+    }
+
+    private static bool IsIgnoredModsEntryName(string name) =>
+        string.IsNullOrEmpty(name)
+        || name.StartsWith('.')
+        || string.Equals(name, "DefiladeSE", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "dumps", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "__MACOSX", StringComparison.OrdinalIgnoreCase);
+
+    private static ModJson? TryReadModJson(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var raw = File.ReadAllText(path, Encoding.UTF8);
+            return Json.Deserialize<ModJson>(raw) ?? new ModJson();
+        }
+        catch
+        {
+            return new ModJson();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // DefiladeSE 启停协议（%APPDATA%\Godot\app_userdata\Defilade\defiladese_config.json）
+    // -----------------------------------------------------------------------
+
+    public static string GetDefiladeSeConfigPath(string? customConfigPath = null) =>
+        !string.IsNullOrWhiteSpace(customConfigPath)
+            ? customConfigPath
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Godot", "app_userdata", "Defilade", "defiladese_config.json");
+
+    public static string ResolveSeModId(ModJson? meta, string fallbackDirName) =>
+        !string.IsNullOrWhiteSpace(meta?.Id) ? meta!.Id!.Trim() : fallbackDirName;
+
+    public static string GetSeModId(ModRow row)
+    {
+        ModJson? meta = null;
+        try { meta = Json.Deserialize<ModJson>(row.MetaJson); } catch { /* ignore */ }
+        return ResolveSeModId(meta, row.DirName);
+    }
+
+    /// <summary>读取 DefiladeSE 的 disabled_mods 列表；文件不存在或无法解析时返回 null。</summary>
+    public static HashSet<string>? ReadDisabledSeModIds(string? customConfigPath = null)
+    {
+        var path = GetDefiladeSeConfigPath(customConfigPath);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var json = File.ReadAllText(path, Encoding.UTF8).TrimStart('\uFEFF');
+            var node = JsonNode.Parse(json) as JsonObject;
+            if (node?["disabled_mods"] is not JsonArray arr) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in arr)
+            {
+                if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                    set.Add(s.Trim());
+            }
+            return set;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 同步更新 DefiladeSE 的 defiladese_config.json 中的 disabled_mods 字段。
+    /// 完整保留其余配置（mod_settings、menu_hotkey、dock_pos 等），使用临时文件原子替换。
+    /// </summary>
+    public static void SetSeModsEnabled(IEnumerable<(string SeModId, bool Enabled)> changes, string? customConfigPath = null)
+    {
+        var changeList = changes?
+            .Where(c => !string.IsNullOrWhiteSpace(c.SeModId))
+            .Select(c => (SeModId: c.SeModId.Trim(), c.Enabled))
+            .ToList();
+        if (changeList is null || changeList.Count == 0) return;
+
+        var path = GetDefiladeSeConfigPath(customConfigPath);
+        JsonObject root = new();
+        if (File.Exists(path))
+        {
+            var raw = File.ReadAllText(path, Encoding.UTF8).TrimStart('\uFEFF');
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try { root = JsonNode.Parse(raw) as JsonObject ?? new JsonObject(); }
+                catch (JsonException ex) { throw new InvalidOperationException("无法解析 defiladese_config.json：" + ex.Message, ex); }
+            }
+        }
+
+        var disabled = new List<string>();
+        if (root["disabled_mods"] is JsonArray existingArr)
+        {
+            foreach (var item in existingArr)
+            {
+                if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                    disabled.Add(s.Trim());
+            }
+        }
+
+        foreach (var (seModId, enabled) in changeList)
+        {
+            if (enabled)
+            {
+                disabled.RemoveAll(x => string.Equals(x, seModId, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                if (!disabled.Any(x => string.Equals(x, seModId, StringComparison.OrdinalIgnoreCase)))
+                    disabled.Add(seModId);
+            }
+        }
+
+        var newArr = new JsonArray();
+        foreach (var id in disabled) newArr.Add(id);
+        root["disabled_mods"] = newArr;
+
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var ms = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+            {
+                root.WriteTo(writer);
+            }
+            var json = Encoding.UTF8.GetString(ms.ToArray());
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -220,29 +400,54 @@ public static class GameService
         return layout;
     }
 
-    private static ModJson ReadArchiveModJson(ZipArchive zip)
+    private static bool IsIgnoredArchiveJunkName(string name) =>
+        name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith('.');
+
+    private static void CleanupMacOsMetadata(string root)
     {
-        foreach (var e in zip.Entries)
+        try
         {
-            var norm = e.FullName.Replace('\\', '/');
-            var parts = norm.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            bool isMeta = (parts.Length == 3 && parts[0] == "mods" && parts[2] == "mod.json")
-                          || (parts.Length == 1 && parts[0] == "mod.json");
-            if (!isMeta) continue;
-            try
+            foreach (var mac in Directory.EnumerateDirectories(root, "__MACOSX", SearchOption.AllDirectories).ToList())
             {
-                using var s = e.Open();
-                using var r = new StreamReader(s, Encoding.UTF8);
-                var text = r.ReadToEnd();
-                return Json.Deserialize<ModJson>(text) ?? new ModJson();
+                try { Directory.Delete(mac, recursive: true); } catch { /* ignore */ }
             }
-            catch
+            foreach (var ds in Directory.EnumerateFiles(root, ".DS_Store", SearchOption.AllDirectories).ToList())
             {
-                return new ModJson();
+                try { File.Delete(ds); } catch { /* ignore */ }
             }
         }
-        return new ModJson();
+        catch { /* ignore */ }
     }
+
+    private static bool LooksLikeDefiladeSeArchive(string root)
+    {
+        // 检查根、单层子目录、mods/DefiladeSE
+        var candidates = new List<string> { root };
+        try
+        {
+            foreach (var d in Directory.EnumerateDirectories(root))
+            {
+                var n = Path.GetFileName(d);
+                if (IsIgnoredArchiveJunkName(n)) continue;
+                candidates.Add(d);
+            }
+        }
+        catch { /* ignore */ }
+
+        foreach (var dir in candidates)
+        {
+            if (File.Exists(Path.Combine(dir, "libsentry.windows.release.x86_64.dll"))) return true;
+            if (File.Exists(Path.Combine(dir, "core", "DefiladeSE.gd"))) return true;
+            if (File.Exists(Path.Combine(dir, "mods", "DefiladeSE", "core", "DefiladeSE.gd"))) return true;
+        }
+        return false;
+    }
+
+    private static string StripZipExt(string name) =>
+        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
 
     private static string SanitizeDirName(string name)
     {
@@ -283,15 +488,17 @@ public static class GameService
         return $"fnv64:{h:x16}";
     }
 
-    public static ImportedMod ImportArchive(string archive, string modsRoot)
+    public static ImportedMod ImportArchive(string archive, string modsRoot, string? preferredArchiveName = null)
     {
         if (!File.Exists(archive))
             throw new FileNotFoundException($"压缩包不存在: {archive}", archive);
 
         var archiveName = Path.GetFileName(archive);
+        var fallbackName = !string.IsNullOrWhiteSpace(preferredArchiveName)
+            ? Path.GetFileName(preferredArchiveName!)
+            : archiveName;
         string layoutName = "generic";
-        ArchiveLayout layout;
-        ModJson meta;
+        ModJson meta = new();
         var fileCount = 0;
         long totalBytes = 0;
 
@@ -302,15 +509,6 @@ public static class GameService
             using (var fs = File.OpenRead(archive))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
             {
-                layout = DetectLayout(zip);
-                layoutName = layout switch
-                {
-                    ArchiveLayout.ModsDir => "mods_dir",
-                    ArchiveLayout.RootModJson => "root_mod_json",
-                    _ => "generic",
-                };
-                meta = ReadArchiveModJson(zip);
-
                 // 先整体校验路径，避免中途失败留下半截
                 foreach (var e in zip.Entries)
                 {
@@ -348,31 +546,51 @@ public static class GameService
                 }
             }
 
+            CleanupMacOsMetadata(extractDest);
+
+            if (LooksLikeDefiladeSeArchive(extractDest))
+            {
+                throw new InvalidOperationException("这是 DefiladeSE 前置运行时压缩包，请到左下角「安装 Mod 前置」页进行安装。");
+            }
+
             var fp = FileFingerprint(archive);
             Directory.CreateDirectory(modsRoot);
+
+            // 自动剥离单层/双层外包文件夹（最多 2 层）
+            var workDir = extractDest;
+            for (int depth = 0; depth < 2; depth++)
+            {
+                if (File.Exists(Path.Combine(workDir, "mod.json")) || Directory.Exists(Path.Combine(workDir, "mods")))
+                    break;
+                var files = Directory.EnumerateFiles(workDir)
+                    .Where(f => !IsIgnoredArchiveJunkName(Path.GetFileName(f)))
+                    .ToList();
+                var dirs = Directory.EnumerateDirectories(workDir)
+                    .Where(d => !IsIgnoredArchiveJunkName(Path.GetFileName(d)))
+                    .ToList();
+                if (files.Count == 0 && dirs.Count == 1)
+                {
+                    workDir = dirs[0];
+                }
+                else
+                {
+                    break;
+                }
+            }
 
             string dirName;
             string finalDir;
             string? metaPath;
 
-            if (layout == ArchiveLayout.ModsDir)
+            if (Directory.Exists(Path.Combine(workDir, "mods")))
             {
-                var srcMods = Path.Combine(extractDest, "mods");
+                var srcMods = Path.Combine(workDir, "mods");
+                layoutName = "mods_dir";
                 string? found = null;
-                if (Directory.Exists(srcMods))
-                {
-                    foreach (var d in Directory.EnumerateDirectories(srcMods))
-                    {
-                        found = Path.GetFileName(d);
-                        break;
-                    }
-                }
-                dirName = string.IsNullOrEmpty(found) ? SanitizeDirName(archiveName) : found!;
-                finalDir = Path.Combine(modsRoot, dirName);
-
                 foreach (var e in Directory.EnumerateFileSystemEntries(srcMods))
                 {
                     var name = Path.GetFileName(e);
+                    if (IsIgnoredModsEntryName(name)) continue;
                     var dst = Path.Combine(modsRoot, name);
                     if (Directory.Exists(dst))
                     {
@@ -393,19 +611,54 @@ public static class GameService
                     }
                     if (Directory.Exists(e)) Directory.Move(e, dst);
                     else File.Move(e, dst);
+                    if (Directory.Exists(dst) && found is null && File.Exists(Path.Combine(dst, "mod.json")))
+                    {
+                        found = name;
+                        meta = TryReadModJson(Path.Combine(dst, "mod.json")) ?? new ModJson();
+                    }
+                    else if (found is null && Directory.Exists(dst))
+                    {
+                        found = name;
+                    }
                 }
+                dirName = string.IsNullOrEmpty(found) ? SanitizeDirName(StripZipExt(fallbackName)) : found!;
+                finalDir = Path.Combine(modsRoot, dirName);
+                if (string.IsNullOrEmpty(meta.Id) && string.IsNullOrEmpty(meta.Name))
+                {
+                    var mj = Path.Combine(finalDir, "mod.json");
+                    if (File.Exists(mj)) meta = TryReadModJson(mj) ?? new ModJson();
+                }
+                metaPath = "mod.json";
+            }
+            else if (File.Exists(Path.Combine(workDir, "mod.json")))
+            {
+                meta = TryReadModJson(Path.Combine(workDir, "mod.json")) ?? new ModJson();
+                bool wasWrapped = !string.Equals(workDir, extractDest, StringComparison.OrdinalIgnoreCase);
+                layoutName = wasWrapped ? "wrapped_mod_json" : "root_mod_json";
+                if (!string.IsNullOrWhiteSpace(meta.Id))
+                    dirName = SanitizeDirName(meta.Id!.Trim());
+                else if (wasWrapped)
+                    dirName = SanitizeDirName(Path.GetFileName(workDir));
+                else if (!string.IsNullOrWhiteSpace(meta.Name))
+                    dirName = SanitizeDirName(meta.Name!.Trim());
+                else
+                    dirName = SanitizeDirName(StripZipExt(fallbackName));
+                finalDir = Path.Combine(modsRoot, dirName);
+                if (Directory.Exists(finalDir)) Directory.Delete(finalDir, true);
+                Directory.Move(workDir, finalDir);
                 metaPath = "mod.json";
             }
             else
             {
-                dirName = SanitizeDirName(archiveName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                    ? archiveName[..^4]
-                    : archiveName);
+                bool wasWrapped = !string.Equals(workDir, extractDest, StringComparison.OrdinalIgnoreCase);
+                layoutName = wasWrapped ? "wrapped_dir" : "generic";
+                dirName = wasWrapped
+                    ? SanitizeDirName(Path.GetFileName(workDir))
+                    : SanitizeDirName(StripZipExt(fallbackName));
                 finalDir = Path.Combine(modsRoot, dirName);
                 if (Directory.Exists(finalDir)) Directory.Delete(finalDir, true);
-                Directory.Move(extractDest, finalDir);
-                bool hasMeta = !string.IsNullOrEmpty(meta.Name) || !string.IsNullOrEmpty(meta.Id) || !string.IsNullOrEmpty(meta.Version);
-                metaPath = hasMeta ? "mod.json" : null;
+                Directory.Move(workDir, finalDir);
+                metaPath = null;
             }
 
             return new ImportedMod

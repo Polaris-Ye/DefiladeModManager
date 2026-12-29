@@ -99,7 +99,7 @@ public static class PrereqService
         if (hasRuntime || hasDll)
         {
             var (ver, source) = DetectLocalVersion(gameDir);
-            state.Version = ver;
+            state.Version = string.IsNullOrWhiteSpace(ver) ? null : ver.Trim().TrimStart('v', 'V');
             state.VersionSource = source;
             state.ContentHash = ComputeContentHash(gameDir);
         }
@@ -236,12 +236,12 @@ public static class PrereqService
     public static async Task<RemoteRelease> GetRemoteReleaseAsync(AppState state, CancellationToken ct = default)
     {
         var key = state.RequireNexusKey();
-        // 直接取原始响应体（不走缓存），保证「检查更新」拿到的是实时结果
-        var body = await state.Nexus.GetFilesRawAsync(key, NexusModId, ct);
-
-        List<NexusFile> files;
+        // 直接取原始响应体（不走缓存），保证「检查更新」拿到的是实时结果；
+        // 若 v1 端点失效则回退到 GraphQL v2 modFiles。
+        List<NexusFile> files = new();
         try
         {
+            var body = await state.Nexus.GetFilesRawAsync(key, NexusModId, ct);
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
@@ -253,15 +253,17 @@ public static class PrereqService
             {
                 files = filesEl.Deserialize<List<NexusFile>>(Json.Options) ?? new List<NexusFile>();
             }
-            else
-            {
-                files = new List<NexusFile>();
-            }
         }
         catch (JsonException ex)
         {
             throw new NexusException($"解析失败: {ex.Message}", ex);
         }
+        catch (NexusException)
+        {
+            files = await state.Nexus.GetModFilesAsync(key, NexusModId, ct);
+        }
+        if (files.Count == 0)
+            files = await state.Nexus.GetModFilesAsync(key, NexusModId, ct);
 
         if (files.Count == 0)
             throw new NexusException("Nexus 上没有返回 DefiladeSE 的文件列表");
@@ -543,21 +545,17 @@ public static class PrereqService
 
         var dll = Path.Combine(gameDir, BootstrapDll);
         var bak = Path.Combine(gameDir, BootstrapBackup);
-        if (File.Exists(bak) && !File.Exists(dll))
+        if (File.Exists(bak))
         {
             try
             {
-                File.Move(bak, dll);
+                File.Move(bak, dll, overwrite: true);
                 result.RestoredBackup = true;
             }
             catch (Exception ex)
             {
-                result.Warnings.Add("还原原版 DLL 失败：" + ex.Message);
+                result.Warnings.Add("还原原版 DLL 失败（请确认游戏已关闭）：" + ex.Message);
             }
-        }
-        else if (File.Exists(bak))
-        {
-            result.Warnings.Add("原版备份 libsentry_orig.dll 仍在，但引导 DLL 也还在，未做覆盖。");
         }
         else
         {

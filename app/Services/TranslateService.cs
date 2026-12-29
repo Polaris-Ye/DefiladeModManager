@@ -55,15 +55,27 @@ public static class TranslateService
     }
 
     public static string? BaseUrl => Setting(KeyBaseUrl) ?? DefaultBaseUrl;
-    public static string? ApiKey => Setting(KeyApiKey);
+    public static string? ApiKey
+    {
+        get
+        {
+            try
+            {
+                var v = AppState.Instance.Store.GetSecretSetting(KeyApiKey);
+                return string.IsNullOrWhiteSpace(v) ? null : v;
+            }
+            catch { return null; }
+        }
+    }
     public static string? Model => Setting(KeyModel) ?? DefaultModel;
     public static bool Configured => !string.IsNullOrWhiteSpace(ApiKey);
 
-    public static void Save(string baseUrl, string apiKey, string model)
+    public static void Save(string baseUrl, string? apiKey, string model)
     {
         var s = AppState.Instance;
         s.SetUserSetting(KeyBaseUrl, (baseUrl ?? "").Trim().TrimEnd('/'));
-        s.SetUserSetting(KeyApiKey, (apiKey ?? "").Trim());
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            s.Store.SetSecretSetting(KeyApiKey, apiKey.Trim());
         s.SetUserSetting(KeyModel, (model ?? "").Trim());
     }
 

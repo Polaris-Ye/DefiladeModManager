@@ -1,4 +1,6 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using DefiladeModManager.Models;
 using Microsoft.Data.Sqlite;
 
@@ -312,6 +314,18 @@ public sealed class AppStore : IDisposable
         }
     }
 
+    public ModRow? GetModById(string id)
+    {
+        lock (_gate)
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = $"SELECT {ModColumns} FROM mods WHERE id = $id LIMIT 1";
+            cmd.Parameters.AddWithValue("$id", id);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? ReadModRow(r) : null;
+        }
+    }
+
     public bool DeleteMod(string id)
     {
         lock (_gate)
@@ -469,9 +483,151 @@ public sealed class AppStore : IDisposable
         }
     }
 
+    public void SetSecretSetting(string key, string plaintext)
+    {
+        SetSetting(key, string.IsNullOrEmpty(plaintext) ? "" : SecretProtector.Protect(plaintext));
+    }
+
+    public string? GetSecretSetting(string key)
+    {
+        var raw = GetSetting(key);
+        if (string.IsNullOrEmpty(raw)) return raw;
+        var plain = SecretProtector.Unprotect(raw, out var wasPlaintext);
+        if (wasPlaintext && !string.IsNullOrEmpty(plain))
+        {
+            try { SetSecretSetting(key, plain); } catch { /* 升级失败不阻断读取 */ }
+        }
+        return plain;
+    }
+
+    /// <summary>把当前 SQLite 数据库（WAL 安全模式）热备份到目标文件路径。</summary>
+    public void BackupTo(string destDbPath)
+    {
+        lock (_gate)
+        {
+            var parent = Path.GetDirectoryName(destDbPath);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            var csb = new SqliteConnectionStringBuilder
+            {
+                DataSource = destDbPath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false,
+            };
+            using var dest = new SqliteConnection(csb.ToString());
+            dest.Open();
+            _conn.BackupDatabase(dest);
+        }
+    }
+
     public void Dispose()
     {
         try { _conn.Close(); } catch { /* ignore */ }
         _conn.Dispose();
+    }
+}
+
+/// <summary>
+/// Windows DPAPI（CryptProtectData/CryptUnprotectData，当前用户作用域）本地密钥加密。
+/// 存储格式为 "dpapi:" + Base64；兼容旧明文并支持调用方透明升级。
+/// </summary>
+public static class SecretProtector
+{
+    private const string Prefix = "dpapi:";
+    private const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        int dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        int dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    public static string Protect(string plaintext)
+    {
+        if (string.IsNullOrEmpty(plaintext)) return "";
+        var plainBytes = Encoding.UTF8.GetBytes(plaintext);
+        var inPtr = Marshal.AllocHGlobal(plainBytes.Length);
+        try
+        {
+            Marshal.Copy(plainBytes, 0, inPtr, plainBytes.Length);
+            var inBlob = new DATA_BLOB { cbData = plainBytes.Length, pbData = inPtr };
+            if (!CryptProtectData(ref inBlob, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var outBlob))
+                throw new InvalidOperationException("DPAPI 加密失败，错误码：" + Marshal.GetLastWin32Error());
+            try
+            {
+                var cipher = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, cipher, 0, outBlob.cbData);
+                return Prefix + Convert.ToBase64String(cipher);
+            }
+            finally
+            {
+                if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(inPtr);
+        }
+    }
+
+    public static string Unprotect(string stored, out bool wasPlaintext)
+    {
+        wasPlaintext = false;
+        if (string.IsNullOrEmpty(stored)) return "";
+        if (!stored.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            wasPlaintext = true;
+            return stored;
+        }
+        var b64 = stored[Prefix.Length..];
+        if (b64.Length == 0) return "";
+        var cipher = Convert.FromBase64String(b64);
+        var inPtr = Marshal.AllocHGlobal(cipher.Length);
+        try
+        {
+            Marshal.Copy(cipher, 0, inPtr, cipher.Length);
+            var inBlob = new DATA_BLOB { cbData = cipher.Length, pbData = inPtr };
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var outBlob))
+                throw new InvalidOperationException("DPAPI 解密失败，错误码：" + Marshal.GetLastWin32Error());
+            try
+            {
+                var plain = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, plain, 0, outBlob.cbData);
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(inPtr);
+        }
     }
 }

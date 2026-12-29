@@ -4,60 +4,196 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- 内置 Nexus 浏览器（docs/NEXUS_BROWSER.md）
-         结构：顶部工具条（后退/前进/在外部浏览器打开/关闭）+ WebView2 全页。
-         全部用 WinUI 3 标准控件；WebView2 是 Microsoft.UI.Xaml.Controls.WebView2。 -->
-    <Grid Background="{ThemeResource CardBackgroundFillColorDefault}">
+         结构：顶部工具条（返回列表 / 后退 / 前进 / 只读网址条（内置刷新与加载指示，点击复制）/ Mod ID / 翻译简介 / 汉化 / 外部打开 / 关闭）+ WebView2 全页。
+         禁止手动输入 URL：网址条为只读 Button 而非 TextBox。 -->
+    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 工具条 -->
-        <Border Grid.Row="0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+        <!-- 工具条（不透明，覆盖在页面之上） -->
+        <Border Grid.Row="0" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
                 Padding="8,6,8,6">
             <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Button x:Name="BackButton" Grid.Column="0" Click="BackButton_Click" Padding="6"
+                <!-- 左上角：返回到「N 网浏览」列表（离开内置浏览器整页） -->
+                <Button x:Name="ReturnButton" Grid.Column="0" Click="ReturnButton_Click" Padding="6"
+                        ToolTipService.ToolTip="返回到 N 网浏览" AutomationProperties.Name="返回到 N 网浏览">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                </Button>
+                <!-- 分隔符：把「返回列表」和「页内后退/前进」区分开 -->
+                <Border Grid.Column="0" Width="1" Height="18"
+                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Margin="0,0,-3,0"
+                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Button x:Name="BackButton" Grid.Column="1" Click="BackButton_Click" Padding="6" IsEnabled="False"
                         ToolTipService.ToolTip="后退" AutomationProperties.Name="后退">
                     <FontIcon Glyph="&#xE72B;" FontSize="14" />
                 </Button>
-                <Button x:Name="ForwardButton" Grid.Column="1" Click="ForwardButton_Click" Padding="6"
+                <Button x:Name="ForwardButton" Grid.Column="2" Click="ForwardButton_Click" Padding="6" IsEnabled="False"
                         ToolTipService.ToolTip="前进" AutomationProperties.Name="前进">
                     <FontIcon Glyph="&#xE72A;" FontSize="14" />
                 </Button>
 
-                <!-- 当前页面提示（只读文字，不接收输入） -->
-                <TextBlock x:Name="PageTitleText" Grid.Column="2" VerticalAlignment="Center"
-                           Style="{StaticResource MutedTextStyle}" Text="Nexus Mods"
-                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="4,0" />
+                <!-- 中间：浏览器样式只读网址条（不可手动输入，点击复制；左侧内置刷新/加载指示） -->
+                <Border Grid.Column="3" Height="32" CornerRadius="4" Padding="0"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1" VerticalAlignment="Center">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="32" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                <Button x:Name="ExternalButton" Grid.Column="3" Click="ExternalButton_Click" Padding="6"
+                        <!-- 刷新按钮 / 加载环切换 -->
+                        <Button x:Name="ReloadButton" Grid.Column="0" Click="ReloadButton_Click"
+                                Background="Transparent" BorderThickness="0" Padding="0"
+                                Width="32" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                ToolTipService.ToolTip="刷新页面" AutomationProperties.Name="刷新页面">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                        </Button>
+                        <ProgressRing x:Name="AddressLoadingRing" Grid.Column="0"
+                                      Width="14" Height="14" IsActive="False"
+                                      Visibility="Collapsed"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                        <!-- 只读网址按钮（点击复制，严禁输入） -->
+                        <Button x:Name="AddressBarButton" Grid.Column="1" Click="AddressBarButton_Click"
+                                Background="Transparent" BorderThickness="0" Padding="4,0,8,0"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                VerticalAlignment="Stretch" VerticalContentAlignment="Center"
+                                ToolTipService.ToolTip="点击复制当前网址" AutomationProperties.Name="当前网址">
+                            <TextBlock x:Name="AddressText" Text="https://www.nexusmods.com/defilade"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                       VerticalAlignment="Center" />
+                        </Button>
+
+                        <!-- 复制反馈 -->
+                        <TextBlock x:Name="AddressCopiedBadge" Grid.Column="2" Text="已复制"
+                                   Style="{StaticResource MutedTextStyle}"
+                                   VerticalAlignment="Center" Margin="0,0,8,0"
+                                   Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+
+                <!-- 右侧：Mod ID（紧邻「翻译简介」） -->
+                <Border Grid.Column="4" VerticalAlignment="Center"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}" Padding="0,1">
+                    <Button x:Name="ModIdButton" Click="ModIdButton_Click" Background="Transparent"
+                            BorderThickness="0" Padding="8,4"
+                            ToolTipService.ToolTip="点击复制 Mod ID" AutomationProperties.Name="复制 Mod ID">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock x:Name="ModIdLabel" Style="{StaticResource MutedTextStyle}"
+                                       VerticalAlignment="Center" Text="Mod ID" />
+                            <TextBlock x:Name="ModIdText" FontSize="12" VerticalAlignment="Center"
+                                       FontFamily="Cascadia Mono, Consolas" Text="—" />
+                        </StackPanel>
+                    </Button>
+                </Border>
+
+                <!-- 右上角：翻译简介（标准 Flyout，按需翻译当前 Mod 描述并切换原文/译文） -->
+                <Button x:Name="TranslateButton" Grid.Column="5" Padding="8,6"
+                        ToolTipService.ToolTip="查看并翻译当前 Mod 简介" AutomationProperties.Name="翻译简介">
+                    <Button.Flyout>
+                        <Flyout x:Name="TranslateFlyout" Placement="Bottom"
+                                Opened="TranslateFlyout_Opened" Closed="TranslateFlyout_Closed">
+                            <StackPanel Width="420" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TranslateTitleText" Text="Mod 简介"
+                                               Style="{StaticResource SectionTitleStyle}"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                               VerticalAlignment="Center" />
+                                    <Button x:Name="TranslateToggleButton" Grid.Column="1" Content="查看原文"
+                                            Click="TranslateToggleButton_Click" Visibility="Collapsed"
+                                            Padding="8,3" FontSize="12" />
+                                </Grid>
+                                <TextBlock x:Name="TranslateHintText" Style="{StaticResource MutedTextStyle}" Visibility="Collapsed" />
+                                <StackPanel x:Name="TranslateLoadingPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                                    <ProgressRing x:Name="TranslateLoadingRing" Width="16" Height="16" IsActive="False" />
+                                    <TextBlock x:Name="TranslateLoadingText" Style="{StaticResource MutedTextStyle}"
+                                               VerticalAlignment="Center" Text="正在获取简介…" />
+                                </StackPanel>
+                                <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <RichTextBlock x:Name="TranslateContent" FontSize="13" IsTextSelectionEnabled="True"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}">
+                                        <RichTextBlock.Resources>
+                                            <Style TargetType="Paragraph">
+                                                <Setter Property="Margin" Value="0,0,0,6" />
+                                            </Style>
+                                        </RichTextBlock.Resources>
+                                    </RichTextBlock>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C1;" FontSize="14" />
+                        <TextBlock Text="翻译简介" />
+                    </StackPanel>
+                </Button>
+
+                <!-- 右上角：汉化（跳转到汉化管理页） -->
+                <Button x:Name="PatchButton" Grid.Column="6" Click="PatchButton_Click" Padding="8,6"
+                        ToolTipService.ToolTip="打开汉化管理页（检查 / 安装 / 更新 Defilade 汉化）" AutomationProperties.Name="汉化">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                        <TextBlock Text="汉化" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="ExternalButton" Grid.Column="7" Click="ExternalButton_Click" Padding="6"
                         ToolTipService.ToolTip="在系统浏览器中打开" AutomationProperties.Name="在系统浏览器中打开">
                     <FontIcon Glyph="&#xE774;" FontSize="14" />
                 </Button>
-                <Button x:Name="CloseButton" Grid.Column="4" Click="CloseButton_Click" Padding="6"
+                <Button x:Name="CloseButton" Grid.Column="8" Click="CloseButton_Click" Padding="6"
                         ToolTipService.ToolTip="关闭内置浏览器" AutomationProperties.Name="关闭内置浏览器">
                     <FontIcon Glyph="&#xE711;" FontSize="14" />
                 </Button>
             </Grid>
         </Border>
 
-        <!-- WebView2 全页 -->
+        <!-- WebView2 全页 + 下载进度浮层（页面中央不再遮挡加载文字） -->
         <Grid Grid.Row="1">
             <WebView2 x:Name="Web" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-            <StackPanel x:Name="LoadingPanel" Orientation="Horizontal" Spacing="8"
-                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                <ProgressRing x:Name="LoadingRing" Width="18" Height="18" IsActive="False" />
-                <TextBlock x:Name="LoadingText" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center"
-                           Text="正在加载 Nexus 页面…" />
-            </StackPanel>
+
+            <!-- 顶部错误条：仅在页面加载失败时显示 -->
+            <InfoBar x:Name="NavErrorBar" IsOpen="False" IsClosable="True"
+                     Severity="Error" Title="页面加载失败"
+                     Margin="12,10,12,0" VerticalAlignment="Top" HorizontalAlignment="Stretch" />
+
+            <!-- 下载进度浮层（DownloadStarting 接管时显示） -->
+            <Border x:Name="DownloadToastBar" Visibility="Collapsed"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="4" Padding="12,8" MinWidth="240">
+                <StackPanel Spacing="6">
+                    <TextBlock x:Name="DownloadStatusText" FontSize="12" Text="正在下载…" />
+                    <ProgressBar x:Name="DownloadProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" />
+                </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

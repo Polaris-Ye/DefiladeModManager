@@ -93,7 +93,7 @@ archive/snapshots/2026-12-25-prenxweb/
 回退方法：
 
 ```bash
-cd "H:/Defilade Mod Manager"
+cd "<项目根目录>"
 unzip -o archive/snapshots/2026-12-25-prenxweb/app-source.zip
 # 然后删掉 app/Controls/NexusBrowser.xaml(.cs)（改动前不存在）
 ```
